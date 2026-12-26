@@ -5,9 +5,16 @@ import '@fontsource-variable/manrope'
 import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
+import CommunitySite from './lib/community/CommunitySite.svelte'
+import Hub from './lib/community/Hub.svelte'
+import { prefix } from './lib/server'
+import { loadAppearance } from './lib/defaultSettings'
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-})
+void loadAppearance()
+const target = document.getElementById('app')!
+const app = location.pathname === '/hub' ? mount(Hub, { target })
+  : prefix || location.pathname.replace(/\/$/, '') === '/community'
+  ? mount(CommunitySite, { target })
+  : mount(App, { target })
 
 export default app

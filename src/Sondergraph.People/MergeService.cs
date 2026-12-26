@@ -265,6 +265,8 @@ public sealed class MergeService
             Tier = survivor.Tier != ContactTier.Unknown ? survivor.Tier : absorbed.Tier,
 
             Locations = UnionLocations(survivor.Locations, absorbed.Locations),
+            Parents = Union(survivor.Parents, absorbed.Parents)
+                .Where(id => id != survivor.Id && id != absorbed.Id).ToList(),
 
             Accounts = UnionAccounts(survivor.Accounts, absorbed.Accounts),
 

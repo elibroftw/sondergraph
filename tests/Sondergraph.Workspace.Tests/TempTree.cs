@@ -22,9 +22,7 @@ public sealed class TempTree : IDisposable
 
     public string CreateDirectory(string relative)
     {
-        var path = Path.Combine(Root, relative);
-        Directory.CreateDirectory(path);
-        return path;
+        return Directory.CreateDirectory(Path.Combine(Root, relative)).FullName;
     }
 
     public string WriteFile(string relative, string contents)

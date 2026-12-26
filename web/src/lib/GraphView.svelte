@@ -1,23 +1,25 @@
 <script lang="ts">
+  import { TIERS } from './format'
+  import Icon from './Icon.svelte'
+  import SetupBack from './SetupBack.svelte'
   import * as d3 from 'd3'
-  import { api, ApiError } from './api'
+  import { api, ApiError, type Filters } from './api'
+  import ContactViews from './ContactViews.svelte'
   import TagView from './TagView.svelte'
 
   let {
+    filters,
     onclose,
     onselect = () => {},
   }: {
+    filters: Filters
     onclose: () => void
     onselect?: (id: string) => void
   } = $props()
 
-  // Two views over the same data, because they answer different questions. "Friendships" is
-  // who knows whom; "Tags" is how the contacts are filed. They were kept apart rather than
-  // merged into one graph: the friendship view draws only people with a mutual recorded,
-  // which is 18 of the 191 tagged contacts here, so an overlay would have hidden most of the
-  // tagging.
-  type View = 'friendships' | 'tags'
+  type View = 'friendships' | 'tags' | 'family' | 'map'
   let view = $state<View>('friendships')
+  let includeUnlinked = $state(false)
 
   type ApiNode = { id: string; name: string; isMe: boolean; tier: string; degree: number }
   type ApiEdge = { from: string; to: string; cluster: number; reciprocal: boolean }
@@ -46,7 +48,7 @@
   // indistinguishable at node size (best / close / friend were all lavender), which defeats
   // the point of colouring them.
   const tierColour: Record<string, string> = {
-    me: '#22d3ee',
+    me: 'var(--accent)',
     family: '#f472b6',
     'extended-family': '#fb923c',
     best: '#e879f9',
@@ -80,8 +82,11 @@
     const svg = d3.select(svgElement)
     svg.selectAll('*').remove()
 
-    const width = svgElement.clientWidth || 900
-    const height = svgElement.clientHeight || 600
+    // Leave space for the outer names before users start panning or zooming.
+    const extent = Math.min(1100, 250 + Math.sqrt(nodes.length) * 68)
+    const width = Math.max(svgElement.clientWidth, extent)
+    const height = Math.max(svgElement.clientHeight, extent)
+    svg.attr('viewBox', `0 0 ${width} ${height}`)
 
     const simNodes: SimNode[] = nodes.map((n) => ({
       id: n.id,
@@ -110,8 +115,8 @@
     const defs = svg.append('defs')
 
     for (const [id, colour] of [
-      ['arrow-one', 'rgba(34,211,238,0.85)'],
-      ['arrow-rec', 'rgba(34,211,238,0.55)'],
+      ['arrow-one', 'var(--accent)'],
+      ['arrow-rec', 'var(--accent)'],
     ] as const) {
       defs
         .append('marker')
@@ -125,7 +130,7 @@
         .attr('refY', 0)
         .attr('markerWidth', 11)
         .attr('markerHeight', 11)
-        .attr('orient', 'auto')
+        .attr('orient', 'auto-start-reverse')
         .append('path')
         .attr('d', 'M0,-3.5L9,0L0,3.5')
         .attr('fill', colour)
@@ -139,7 +144,7 @@
       .selectAll('line')
       .data(simLinks)
       .join('line')
-      .attr('stroke', (d) => (d.cluster === 1 ? 'rgba(34,211,238,0.18)' : 'rgba(34,211,238,0.55)'))
+      .attr('stroke', (d) => (d.cluster === 1 ? 'var(--spoke)' : 'var(--edge)'))
       .attr('stroke-width', (d) => (d.cluster === 1 ? 1 : 1.8))
       // The user's own spokes are not a claim about anyone else, so they get no arrowhead.
       .attr('marker-end', (d) => {
@@ -150,17 +155,18 @@
 
     const node = root
       .append('g')
-      .selectAll('g')
+      .selectAll<SVGGElement, SimNode>('g')
       .data(simNodes)
       .join('g')
       .attr('class', 'gnode')
+      .classed('center', (d) => d.isMe)
 
     node
       .append('circle')
       .attr('r', (d) => (d.isMe ? 14 : Math.min(7 + d.degree * 1.6, 13)))
       .attr('fill', (d) => tierColour[d.tier] ?? '#94a3b8')
-      .attr('stroke', (d) => (d.isMe ? '#67e8f9' : 'rgba(255,255,255,0.35)'))
-      .attr('stroke-width', (d) => (d.isMe ? 2.5 : 1.2))
+      .attr('stroke', 'var(--panel)')
+      .attr('stroke-width', 2)
       .style('cursor', 'grab')
 
     // The label sits just under the circle and moves with it: it is part of the node group,
@@ -171,10 +177,11 @@
       // which hid the fact that the centre is now a real record.
       .text((d) => d.name)
       .attr('text-anchor', 'middle')
-      .attr('y', (d) => (d.isMe ? 26 : 20))
-      .attr('font-size', (d) => (d.isMe ? 13 : 11))
+      .attr('y', (d) => (d.isMe ? 31 : 25))
+      .attr('font-size', (d) => (d.isMe ? 14 : 12))
       .attr('font-family', 'inherit')
-      .attr('fill', (d) => (d.isMe ? '#67e8f9' : 'rgba(228,236,255,0.82)'))
+      .attr('fill', (d) => (d.isMe ? 'var(--accent-bright)' : 'var(--text)'))
+      .attr('font-weight', (d) => (d.isMe ? 800 : 600))
       .attr('pointer-events', 'none')
 
     node.append('title').text((d) => d.name)
@@ -256,7 +263,7 @@
     error = null
 
     try {
-      const result = await api.graph()
+      const result = await api.graph(includeUnlinked, filters.reachable)
       contacts = result.contacts
       friendships = result.friendships
       oneWay = result.oneWay
@@ -278,79 +285,104 @@
 
   // Draws whenever both the data and the element are available.
   $effect(() => {
-    if (pending && svgElement) {
+    if (view === 'friendships' && pending && svgElement) {
       render(pending.nodes, pending.edges)
     }
   })
 
   $effect(() => {
-    load()
+    if (view === 'friendships') load()
 
     return () => simulation?.stop()
   })
 </script>
 
-<div class="graph-view">
-  <header class="party-head">
-    <h1>Network</h1>
-    <div class="party-head-actions">
+<main class="graph-view">
+  <header class="page-head">
+    <div class="workspace-heading"><SetupBack onhome={onclose} /><h1>Network</h1></div>
+    <div class="page-actions">
       {#if view === 'friendships'}
-        <button onclick={reset}>Reset view</button>
-        <button onclick={load}>Relayout</button>
+        <button onclick={reset}><Icon name="fit" size={16} />Reset view</button>
+        <button onclick={load}><Icon name="refresh" size={16} />Relayout</button>
       {/if}
-      <button onclick={onclose}>Back to contacts</button>
     </div>
   </header>
 
-  <div class="tiers" role="tablist" aria-label="Network view">
+  <div class="view-tabs" role="tablist" aria-label="Network view">
     <button
       role="tab"
       aria-selected={view === 'friendships'}
-      class:active={view === 'friendships'}
       onclick={() => (view = 'friendships')}
     >
-      Friendships
+      <Icon name="network" size={17} />Friendships
     </button>
     <button
       role="tab"
       aria-selected={view === 'tags'}
-      class:active={view === 'tags'}
       onclick={() => (view = 'tags')}
     >
-      Tags
+      <Icon name="tag" size={17} />Tags
     </button>
+    <button role="tab" aria-selected={view === 'family'}
+      onclick={() => (view = 'family')}><Icon name="tree" size={17} />Family tree</button>
+    <button role="tab" aria-selected={view === 'map'}
+      onclick={() => (view = 'map')}><Icon name="map" size={17} />Map</button>
   </div>
 
-  {#if view === 'tags'}
-    <TagView onselect={onselect} />
+  {#if view === 'map' || view === 'family'}
+    <ContactViews {view} {filters} {onselect} />
+  {:else if view === 'tags'}
+    <TagView onselect={onselect} reachable={filters.reachable} />
   {:else}
-
-  {#if error}
-    <p class="note-error" role="alert">{error}</p>
-  {/if}
-
-  {#if loading}
-    <p class="muted">Loading the network…</p>
-  {:else if empty}
-    <div class="graph-empty">
-      <p>No friendships recorded yet.</p>
-      <p class="muted">
-        Open a contact and use <strong>Mutuals</strong> to link people who know each other.
-      </p>
+    <div class="graph-summary">
+      {#if !loading && !error}
+        <span><strong>{contacts.toLocaleString()}</strong> people · <strong>{friendships.toLocaleString()}</strong> friendships{oneWay > 0 ? ' (' + oneWay + ' one-way)' : ''}</span>
+      {/if}
+      <label><input type="checkbox" bind:checked={includeUnlinked} disabled={loading} />
+        Include people without recorded friendships</label>
     </div>
-  {:else}
-    <p class="graph-summary">
-      {contacts} people · {friendships} friendships{#if oneWay > 0}
-        ({oneWay} one-way){/if} · drag a node to move it, drag the background to pan, scroll to
-      zoom
-    </p>
 
-    <svg
-      class="graph-svg"
-      bind:this={svgElement}
-      role="img"
-      aria-label="Friend network: you at the centre with {contacts} contacts"
-    ></svg>
+    {#if error}
+      <p class="note-error" role="alert">{error}</p>
+    {/if}
+
+    {#if loading}
+      <p class="muted">Loading the network…</p>
+    {:else if empty}
+      <div class="graph-empty">
+        <Icon name="network" size={32} />
+        <h2>{includeUnlinked ? 'No people to show yet.' : 'No friendships recorded yet.'}</h2>
+        <p class="muted">
+          Open a contact and use <strong>Mutuals</strong> to link people who know each other.
+        </p>
+      </div>
+    {:else}
+      <svg
+        class="graph-svg"
+        bind:this={svgElement}
+        role="img"
+        aria-label="Friend network: you at the centre with {contacts} contacts"
+      ></svg>
+      <div class="legend">
+        {#each TIERS as tier}
+          {#if pending?.nodes.some(node => node.tier === tier.value)}
+            <span><i style:background={tierColour[tier.value]}></i>{tier.label}</span>
+          {/if}
+        {/each}
+      </div>
+      <div class="graph-caption">
+        <span>Drag a person to move them, drag the background to pan, or scroll to zoom.</span>
+        <span>Double-click a person to release them.</span>
+      </div>
+    {/if}
   {/if}
-  {/if}
-</div>
+</main>
+
+<style>
+  .legend { display: flex; gap: 6px 18px; flex-wrap: wrap; margin-top: 14px; font-size: 12px; color: var(--secondary); }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  .legend i { width: 8px; height: 8px; border-radius: 50%; }
+  @media(max-width: 600px) {
+    .graph-svg { height: clamp(340px, 105vw, 510px); }
+  }
+</style>

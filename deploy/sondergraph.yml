@@ -1,0 +1,128 @@
+---
+- name: Deploy Sondergraph behind the host Caddy service
+  hosts: sondergraph_hosts
+  become: true
+  vars:
+    sondergraph_client_id: >-
+      {{ vault_sondergraph_infisical_client_id |
+         default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_ID')) }}
+    sondergraph_client_secret: >-
+      {{ vault_sondergraph_infisical_client_secret |
+         default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET')) }}
+  handlers:
+    - name: Validate Caddy configuration
+      ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile
+      changed_when: false
+    - name: Reload Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: reloaded
+
+  tasks:
+    - name: Prepare the host
+      tags: [setup]
+      block:
+        - name: Install Docker module dependency
+          ansible.builtin.dnf:
+            name: python3-requests
+            state: present
+
+        - name: Start Docker
+          ansible.builtin.systemd_service:
+            name: docker
+            enabled: true
+            state: started
+
+        - name: Create a private workspace owned by the .NET container user
+          ansible.builtin.file:
+            path: /opt/sondergraph/workspace
+            state: directory
+            owner: "1654"
+            group: "1654"
+            mode: "0700"
+
+        - name: Install proxy directives without replacing the shared Caddyfile
+          ansible.builtin.copy:
+            src: sondergraph.caddy
+            dest: /etc/caddy/sondergraph.caddy
+            owner: root
+            group: root
+            mode: "0644"
+          notify:
+            - Validate Caddy configuration
+            - Reload Caddy
+
+    - name: Deploy image and refresh secrets
+      tags: [deploy]
+      block:
+        - name: Require Infisical project and Universal Auth credentials
+          ansible.builtin.assert:
+            that:
+              - sondergraph_infisical_project_id | default('') | length > 0
+              - sondergraph_client_id | length > 0
+              - sondergraph_client_secret | length > 0
+            fail_msg: Configure the Infisical project and machine identity as described in deploy/README.md.
+
+        - name: Read the Sondergraph folder on the controller
+          delegate_to: localhost
+          become: false
+          vars:
+            ansible_python_interpreter: "{{ ansible_playbook_python }}"
+          infisical.vault.read_secrets:
+            url: "{{ sondergraph_infisical_domain | default('https://app.infisical.com') }}"
+            auth_method: universal_auth
+            universal_auth_client_id: "{{ sondergraph_client_id }}"
+            universal_auth_client_secret: "{{ sondergraph_client_secret }}"
+            project_id: "{{ sondergraph_infisical_project_id }}"
+            env_slug: "{{ sondergraph_infisical_environment | default('prod') }}"
+            path: "{{ sondergraph_infisical_secret_path | default('/sondergraph') }}"
+            as_dict: true
+          register: sondergraph_infisical
+          no_log: true
+
+        - name: Require a usable SONDERGRAPH_API_KEY before changing the container
+          ansible.builtin.assert:
+            that:
+              - sondergraph_infisical.secrets.SONDERGRAPH_API_KEY | default('') is regex('[!-~]{32,256}', match_type='fullmatch')
+          no_log: true
+
+        - name: Run the application on loopback with persistent storage
+          community.docker.docker_container:
+            name: sondergraph
+            image: "{{ sondergraph_image | default('sondergraph:local') }}"
+            pull: "{{ sondergraph_pull | default('never') }}"
+            state: started
+            restart_policy: unless-stopped
+            published_ports:
+              - "127.0.0.1:15180:8080"
+            volumes:
+              - "/opt/sondergraph/workspace:/workspace:rw,Z"
+            cap_drop: [ALL]
+            security_opts:
+              - no-new-privileges:true
+            env:
+              SONDERGRAPH_API_KEY: "{{ sondergraph_infisical.secrets.SONDERGRAPH_API_KEY | string }}"
+              SONDERGRAPH_DATABASE_URL: "{{ sondergraph_infisical.secrets.SONDERGRAPH_DATABASE_URL | default('') | string }}"
+              SONDERGRAPH_WORKSPACE_ID: "{{ sondergraph_workspace_id | default('personal') }}"
+          no_log: true
+
+        - name: Verify authenticated workspace readiness
+          ansible.builtin.uri:
+            url: http://127.0.0.1:15180/api/health
+            headers:
+              Authorization: "Bearer {{ sondergraph_infisical.secrets.SONDERGRAPH_API_KEY }}"
+            follow_redirects: none
+            use_proxy: false
+            use_netrc: false
+          register: sondergraph_health
+          until: sondergraph_health.json.hosted | default(false) and sondergraph_health.json.workspace.ok | default(false)
+          retries: 15
+          delay: 2
+          no_log: true
+
+        - name: Verify anonymous access is denied
+          ansible.builtin.uri:
+            url: http://127.0.0.1:15180/api/health
+            status_code: 401
+            use_proxy: false
+            use_netrc: false

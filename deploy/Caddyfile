@@ -1,0 +1,5 @@
+# Standalone example. Set the DNS name here and in public DNS.
+contacts.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:15180
+}

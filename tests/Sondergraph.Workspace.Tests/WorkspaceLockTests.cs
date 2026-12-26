@@ -26,6 +26,20 @@ public sealed class WorkspaceLockTests : IDisposable
     }
 
     [Fact]
+    public void Independent_workspaces_report_only_their_own_lock_holders()
+    {
+        var other = Workspace.Create(_tree.CreateDirectory("admin-workspace")).ValueOrThrow();
+        using var family = WorkspaceLock.TryAcquire(_workspace, "family").ValueOrThrow();
+        Assert.Null(WorkspaceLock.ReadHolder(other.LockFilePath));
+        using (WorkspaceLock.TryAcquire(other, "private").ValueOrThrow())
+        {
+            Assert.Equal("family", WorkspaceLock.ReadHolder(_workspace.LockFilePath)?.Command);
+            Assert.Equal("private", WorkspaceLock.ReadHolder(other.LockFilePath)?.Command);
+        }
+        Assert.Equal("family", WorkspaceLock.ReadHolder(_workspace.LockFilePath)?.Command);
+    }
+
+    [Fact]
     public void Second_acquisition_in_same_process_fails()
     {
         // The lock must exclude within a process too: two hosts in one process (a test

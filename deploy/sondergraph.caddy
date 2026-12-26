@@ -1,0 +1,3 @@
+# Import inside your existing Caddyfile's contacts.example.com site block.
+encode zstd gzip
+reverse_proxy 127.0.0.1:15180

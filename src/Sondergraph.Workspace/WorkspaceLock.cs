@@ -107,7 +107,7 @@ public sealed class WorkspaceLock : IDisposable
 
         lock (RegistryGate)
         {
-            _localHolder = holder;
+            LocalHolders[stream.Name] = holder;
         }
 
         _heartbeat = new Timer(
@@ -262,7 +262,7 @@ public sealed class WorkspaceLock : IDisposable
     }
 
     /// <summary>
-    /// The holder within <em>this</em> process, if any.
+    /// Holders within this process, keyed by absolute lock file path.
     /// </summary>
     /// <remarks>
     /// Needed because the lock is an exclusive OS lock: on Linux, <c>FileShare.None</c>
@@ -271,7 +271,8 @@ public sealed class WorkspaceLock : IDisposable
     /// track its own holder in memory.
     /// </remarks>
     private static readonly Lock RegistryGate = new();
-    private static LockHolder? _localHolder;
+    private static readonly Dictionary<string, LockHolder> LocalHolders = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     /// <summary>
     /// Reads the current holder's metadata, or <see langword="null"/> if unavailable.
@@ -306,9 +307,9 @@ public sealed class WorkspaceLock : IDisposable
         // Fast path: this process holds it, and the OS-level open below would fail.
         lock (RegistryGate)
         {
-            if (_localHolder is not null)
+            if (LocalHolders.TryGetValue(Path.GetFullPath(lockFilePath), out var holder))
             {
-                return _localHolder;
+                return holder;
             }
         }
 
@@ -339,9 +340,7 @@ public sealed class WorkspaceLock : IDisposable
     /// <remarks>
     /// On Unix this is a raw <c>open(2)</c>/<c>read(2)</c>/<c>close(2)</c>, because
     /// <c>flock</c> is advisory and .NET is stricter than the kernel. On Windows, share
-    /// modes are mandatory, so this falls back to <see cref="File.ReadAllText(string)"/>
-    /// and may legitimately fail while the lock is held — in that case the caller degrades
-    /// to a generic message rather than a wrong one.
+    /// modes are mandatory. A diagnostic reader must allow the existing writer.
     /// </remarks>
     private static string ReadAllTextIgnoringShareMode(string path)
     {
@@ -381,7 +380,9 @@ public sealed class WorkspaceLock : IDisposable
             }
         }
 
-        return File.ReadAllText(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     /// <summary>
@@ -522,15 +523,13 @@ public sealed class WorkspaceLock : IDisposable
         {
             try
             {
-                // Opening for read/write with FileShare.None is what takes the exclusive
-                // lock. On Unix this is flock(LOCK_EX|LOCK_NB); note that only
-                // FileShare.None is meaningful there — every other value maps to a
-                // *shared* lock, so multiple writers would succeed.
+                // Windows can allow diagnostic readers while denying every other writer.
+                // Unix requires FileShare.None to get flock(LOCK_EX|LOCK_NB).
                 return new FileStream(
                     path,
                     FileMode.OpenOrCreate,
                     FileAccess.ReadWrite,
-                    FileShare.None,
+                    OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None,
                     bufferSize: 4096,
                     FileOptions.None);
             }
@@ -622,7 +621,8 @@ public sealed class WorkspaceLock : IDisposable
 
             lock (RegistryGate)
             {
-                _localHolder = refreshed;
+                if (_disposed) return;
+                LocalHolders[_stream.Name] = refreshed;
             }
 
             WriteHolder(_stream, refreshed);
@@ -643,22 +643,14 @@ public sealed class WorkspaceLock : IDisposable
     /// <summary>Releases the lock. Safe to call more than once.</summary>
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-
-        // Order matters: stop the timer before closing the stream, or a heartbeat can
-        // race the dispose and throw on a disposed handle.
-        _heartbeat.Dispose();
-
         lock (RegistryGate)
         {
-            _localHolder = null;
+            if (_disposed) return;
+            _disposed = true;
+            LocalHolders.Remove(_stream.Name);
         }
 
+        _heartbeat.Dispose();
         // Closing the handle releases the OS lock. The file is left in place on purpose —
         // see the class remarks about inodes.
         _stream.Dispose();

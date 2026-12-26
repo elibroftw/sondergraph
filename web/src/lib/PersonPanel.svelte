@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, ApiError, type PersonDetail } from './api'
-  import { initials, platformHue, platformLabel } from './format'
+  import Avatar from './Avatar.svelte'
+  import { platformHue, platformLabel } from './format'
   import PersonFields from './PersonFields.svelte'
   import MergeBox from './MergeBox.svelte'
   import SocialFrame from './SocialFrame.svelte'
@@ -27,7 +28,7 @@
 
     try {
       await api.deletePerson(person.id)
-      onchanged()
+      ondeleted()
     } catch (e) {
       deleteError = e instanceof ApiError ? e.message : String(e)
     } finally {
@@ -88,10 +89,14 @@
   // what the server actually stored rather than an optimistic local guess.
   let {
     person,
+    onfamily,
+    ondeleted,
     onchanged = () => {},
     onselect = () => {},
   }: {
     person: PersonDetail
+    onfamily: (contact:PersonDetail) => void
+    ondeleted: () => void
     onchanged?: () => void
     /**
      * Navigates to another contact. A friend listed here is a real person with their own
@@ -103,7 +108,7 @@
 
 <div class="panel">
   <div class="head">
-    <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+    <Avatar name={person.name} size={44} />
 
     <div class="name-block">
       {#if editingName}
@@ -137,6 +142,9 @@
     </div>
   </div>
 
+  {#if person.kind === 'person'}
+    <button onclick={() => onfamily(person)}>Add to family</button>
+  {/if}
   <PersonFields
     personId={person.id}
     tier={person.tier}

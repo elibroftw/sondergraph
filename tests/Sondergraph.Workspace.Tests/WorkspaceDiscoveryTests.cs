@@ -24,6 +24,27 @@ public sealed class WorkspaceDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Picker_initializes_empty_folders_and_reopens_their_data_directory()
+    {
+        var path = _tree.CreateDirectory("New contacts ü");
+        var created = Workspace.OpenFolder(path).ValueOrThrow();
+        Assert.True(created.Validate().IsOk);
+        Assert.Equal(path, Workspace.OpenFolder(created.DataDirectory).ValueOrThrow().Root);
+    }
+
+    [Fact]
+    public void Picker_leaves_unrelated_and_missing_directories_alone()
+    {
+        var path = _tree.CreateDirectory("documents");
+        _tree.WriteFile("documents/existing.txt", "keep");
+        Assert.False(Workspace.OpenFolder(path).IsOk);
+        Assert.False(Directory.Exists(Path.Combine(path, "data")));
+        var missing = Path.Combine(path, "missing");
+        Assert.False(Workspace.OpenFolder(missing).IsOk);
+        Assert.False(Directory.Exists(missing));
+    }
+
+    [Fact]
     public void Finds_workspace_in_current_directory()
     {
         ClearOverride();

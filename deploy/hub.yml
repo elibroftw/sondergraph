@@ -1,0 +1,93 @@
+---
+- name: Run the Sondergraph multi-workspace hub
+  hosts: sondergraph_hosts
+  become: true
+  gather_facts: false
+  vars:
+    hub_host: "{{ sondergraph_hub_host | default('sondergraph.lenerva.com') }}"
+    hub_id: "{{ sondergraph_hub_id | default('lenerva-hub') }}"
+    hub_secrets: "{{ hub_infisical.secrets }}"
+  handlers:
+    - name: Validate Caddy
+      ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile
+      changed_when: false
+    - name: Reload Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: reloaded
+  tasks:
+    - name: Validate the hub address and installation ID
+      tags: [validate]
+      ansible.builtin.assert:
+        that:
+          - hub_host is match('^[a-z0-9][a-z0-9.-]+[.][a-z]+$')
+          - hub_id is match('^[A-Za-z0-9_-]{1,100}$')
+          - sondergraph_infisical_project_id | default('') | length > 0
+    - name: Read the dedicated hub folder on the controller
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      infisical.vault.read_secrets:
+        url: "{{ sondergraph_infisical_domain | default('https://app.infisical.com') }}"
+        auth_method: universal_auth
+        universal_auth_client_id: "{{ vault_sondergraph_infisical_client_id | default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_ID')) }}"
+        universal_auth_client_secret: "{{ vault_sondergraph_infisical_client_secret | default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET')) }}"
+        project_id: "{{ sondergraph_infisical_project_id }}"
+        env_slug: "{{ sondergraph_infisical_environment | default('prod') }}"
+        path: "{{ sondergraph_hub_secret_path | default('/sondergraph-hub') }}"
+        as_dict: true
+      register: hub_infisical
+      no_log: true
+    - name: Check database and phone credentials
+      ansible.builtin.assert:
+        that:
+          - hub_secrets.SONDERGRAPH_DATABASE_URL | default('') is match('^postgres(ql)?://')
+          - hub_secrets.TWILIO_ACCOUNT_SID | default('') | length > 0
+          - hub_secrets.TWILIO_AUTH_TOKEN | default('') | length > 0
+          - hub_secrets.TWILIO_VERIFY_SERVICE_SID | default('') | length > 0
+      no_log: true
+    - name: Create the workspace volume
+      ansible.builtin.file:
+        path: /opt/sondergraph-hub/workspace
+        owner: "1654"
+        group: "1654"
+        mode: "0700"
+        state: directory
+    - name: Serve the hub on loopback
+      community.docker.docker_container:
+        name: sondergraph-hub
+        image: "{{ sondergraph_image | default('sondergraph:local') }}"
+        pull: "{{ sondergraph_pull | default('never') }}"
+        state: started
+        restart_policy: unless-stopped
+        published_ports: ["127.0.0.1:15182:8080"]
+        volumes: ["/opt/sondergraph-hub/workspace:/workspace:rw,Z"]
+        cap_drop: [ALL]
+        security_opts: ["no-new-privileges:true"]
+        env:
+          SONDERGRAPH_HUB_URL: "https://{{ hub_host }}"
+          SONDERGRAPH_WORKSPACE_ID: "{{ hub_id }}"
+          SONDERGRAPH_DATABASE_URL: "{{ hub_secrets.SONDERGRAPH_DATABASE_URL | string }}"
+          TWILIO_ACCOUNT_SID: "{{ hub_secrets.TWILIO_ACCOUNT_SID | string }}"
+          TWILIO_AUTH_TOKEN: "{{ hub_secrets.TWILIO_AUTH_TOKEN | string }}"
+          TWILIO_VERIFY_SERVICE_SID: "{{ hub_secrets.TWILIO_VERIFY_SERVICE_SID | string }}"
+      no_log: true
+    - name: Wait for database initialization and the registration page
+      ansible.builtin.uri:
+        url: http://127.0.0.1:15182/hub
+        headers:
+          Host: "{{ hub_host }}"
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+      register: hub_result
+      until: hub_result.status | default(0) == 200
+      retries: 30
+      delay: 2
+    - name: Install the opt-in hub proxy snippet
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.file', playbook_dir + '/hub.caddy') | replace('sondergraph.lenerva.com', hub_host) }}"
+        dest: /etc/caddy/sondergraph-hub.caddy
+        mode: "0644"
+      notify: [Validate Caddy, Reload Caddy]

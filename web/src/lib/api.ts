@@ -1,3 +1,4 @@
+import { siteFetch as fetch } from './server'
 // Typed client for the sondergraph API.
 //
 // All requests are relative, so the same code works when the UI is served by the API (the
@@ -79,6 +80,7 @@ export interface WorkspaceState {
 
 export interface Health {
   status: string
+  hosted: boolean
   version: string
   protocol: number
   workspace: WorkspaceState
@@ -249,7 +251,94 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T
 }
 
+export interface ContactExport {
+  id: string
+  name: string
+  modified: string
+}
+
+export interface RefreshReport {
+  recordsSeen: number
+  peopleCreated: number
+  peopleUpdated: number
+  skipped: number
+  warnings: number
+}
+
+export interface Filters {
+  query: string
+  tier: string
+  platform: string
+  place: string
+  fixes: boolean
+  reachable?: boolean
+}
+
+export interface Coordinates {
+  latitude: number
+  longitude: number
+}
+
+export interface NetworkPerson {
+  id: string
+  name: string
+  isPerson: boolean
+  isMe: boolean
+  tier: string
+  parents: string[]
+  locations: { place: string; kind: string; coordinates: Coordinates | null }[]
+}
+
+function searchParams({ query, tier, platform, place, fixes, reachable }: Filters) {
+  const params = new URLSearchParams()
+
+  if (query.trim()) {
+    params.set('q', query.trim())
+  }
+
+  if (tier && tier !== 'all') {
+    params.set('tier', tier)
+  }
+
+  if (platform && platform !== 'all') {
+    params.set('platform', platform)
+  }
+
+  if (place && place !== 'all') {
+    params.set('place', place)
+  }
+
+  if (fixes) {
+    params.set('fixes', 'true')
+  }
+  if (reachable) params.set('reachable', 'true')
+
+  return params
+}
+
 export const api = {
+  networkPeople: (filters: Filters) => {
+    const params = searchParams(filters)
+    params.set('network', 'true')
+    return request<NetworkPerson[]>('/api/people?' + params)
+  },
+  setParent: (parentId: string, childId: string, remove = false) =>
+    patch<{ saved: boolean }>('/api/graph/parent', { parentId, childId, remove }),
+  setCoordinates: (place: string, latitude: number, longitude: number) =>
+    patch<Coordinates>('/api/graph/place', { place, latitude, longitude }),
+  exports: () => request<ContactExport[]>('/api/contacts/exports'),
+  refresh: async (source: File | string): Promise<RefreshReport> => {
+    const params = new URLSearchParams()
+    if (typeof source === 'string') params.set('source', source)
+    else params.set('format', source.name.toLowerCase().split('.').pop() ?? '')
+    const response = await fetch('/api/contacts/refresh?' + params, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: typeof source === 'string' ? null : source,
+    })
+    if (!response.ok) throw await toError(response)
+    return response.json()
+  },
   health: (signal?: AbortSignal) => request<Health>('/api/health', signal),
 
   stats: (signal?: AbortSignal) => request<Stats>('/api/stats', signal),
@@ -261,29 +350,9 @@ export const api = {
     place = 'all',
     fixes = false,
     signal?: AbortSignal,
+    reachable = false,
   ) => {
-    const params = new URLSearchParams()
-
-    if (query.trim()) {
-      params.set('q', query.trim())
-    }
-
-    if (tier && tier !== 'all') {
-      params.set('tier', tier)
-    }
-
-    if (platform && platform !== 'all') {
-      params.set('platform', platform)
-    }
-
-    if (place && place !== 'all') {
-      params.set('place', place)
-    }
-
-    if (fixes) {
-      params.set('fixes', 'true')
-    }
-
+    const params = searchParams({ query, tier, platform, place, fixes, reachable })
     const suffix = params.toString()
     return request<PersonPage>(`/api/people${suffix ? `?${suffix}` : ''}`, signal)
   },
@@ -401,7 +470,7 @@ export const api = {
     }>(`/api/workspace/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`, signal),
 
   /** The friend network: you at the centre, contacts and their friendships. */
-  graph: (signal?: AbortSignal) =>
+  graph: (includeUnlinked = false, reachable = false, signal?: AbortSignal) =>
     request<{
       contacts: number
       friendships: number
@@ -416,7 +485,7 @@ export const api = {
         degree: number
       }[]
       edges: { from: string; to: string; cluster: number; reciprocal: boolean }[]
-    }>('/api/graph', signal),
+    }>('/api/graph?includeUnlinked=' + includeUnlinked + (reachable?'&reachable=true':''), signal),
 
   /**
    * The tag landscape: every meaningful tag with its members, largest first.
@@ -425,7 +494,7 @@ export const api = {
    * versus how the contacts are filed - and the tag view needs everyone tagged, including the
    * people with no recorded friendships.
    */
-  tagGraph: (signal?: AbortSignal) =>
+  tagGraph: (reachable = false, signal?: AbortSignal) =>
     request<{
       tagCount: number
       taggedPeople: number
@@ -434,7 +503,7 @@ export const api = {
         count: number
         members: { id: string; name: string; tier: string }[]
       }[]
-    }>('/api/graph/tags', signal),
+    }>('/api/graph/tags' + (reachable?'?reachable=true':''), signal),
 
   /** Records a friendship, on both records. */
   addFriend: async (id: string, friendId: string): Promise<string[]> => {

@@ -102,9 +102,23 @@ public static class AtomicFile
                 }
             }
 
-            // Atomic replacement. File.Move with overwrite maps to rename(2) on POSIX and
-            // MoveFileEx(REPLACE_EXISTING) on Windows.
-            File.Move(tempPath, path, overwrite: true);
+            // ReplaceFile on Windows can acquire the target while a shared reader has
+            // it open. A new file and POSIX replacements use a same-volume rename.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (OperatingSystem.IsWindows() && File.Exists(path))
+                        File.Replace(tempPath, path, destinationBackupFileName: null);
+                    else
+                        File.Move(tempPath, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (RetrySharingViolation(ex, attempt))
+                {
+                    Thread.Sleep(5 << attempt);
+                }
+            }
 
             return Result.Ok();
         }
@@ -132,22 +146,39 @@ public static class AtomicFile
     /// </remarks>
     public static Result<string?> ReadAllTextOrNull(string path)
     {
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            if (!File.Exists(path))
+            try
+            {
+                // ReplaceFile can still have the new file open for writing after its
+                // name becomes visible. Our writers flush a sibling file before the
+                // replacement, so either handle gives a complete, immutable value.
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return Result.Ok<string?>(reader.ReadToEnd());
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 return Result.Ok<string?>(null);
             }
-
-            return Result.Ok<string?>(File.ReadAllText(path));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return Result.Fail<string?>(
-                ErrorCode.WorkspaceInvalid,
-                $"Could not read '{path}': {ex.Message}");
+            catch (Exception ex) when (RetrySharingViolation(ex, attempt))
+            {
+                Thread.Sleep(5 << attempt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Result.Fail<string?>(
+                    ErrorCode.WorkspaceInvalid,
+                    $"Could not read '{path}': {ex.Message}");
+            }
         }
     }
+
+    // A busy directory can see several replacements during backoff. Bound retries
+    // to 1.275 seconds, including ERROR_DELETE_PENDING on a retiring handle.
+    private static bool RetrySharingViolation(Exception error, int attempt) =>
+        OperatingSystem.IsWindows() && attempt < 8 && error is IOException or UnauthorizedAccessException
+        && (error.HResult & 0xffff) is 5 or 32 or 33 or 303;
 
     private static void TryDelete(string path)
     {

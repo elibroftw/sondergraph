@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>sondergraph</title>
+  <link rel="stylesheet" href="launcher.css">
+  <script defer src="launcher.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
+        <path d="M7 25 22 7 36 19 23 36 7 25 36 19" stroke="#71d8eb" stroke-width="2" fill="none"/>
+        <g fill="#67e8f9"><circle cx="7" cy="25" r="5"/><circle cx="36" cy="19" r="5"/></g>
+        <circle cx="22" cy="7" r="5" fill="#a78bfa"/><circle cx="23" cy="36" r="5" fill="#e879f9"/>
+      </svg>
+      <h1>sondergraph</h1>
+    </header>
+    <form>
+      <label for="server">Server address</label>
+      <input id="server" type="text" inputmode="url" required placeholder="sondergraph.lenerva.com"
+        spellcheck="false" autocomplete="off" aria-describedby="hint">
+      <p id="hint">Enter a server or paste a family invitation URL. Sign in on the site.</p>
+      <button>Connect to server</button>
+    </form>
+    <button type="button" id="family">Open Vasaikers family</button>
+    <div class="divider">or</div>
+    <div id="recent" hidden>
+      <button type="button" id="resume">Reopen workspace<span id="path"></span></button>
+      <button type="button" id="forget" title="Forget this folder" aria-label="Forget this folder">×</button>
+    </div>
+    <button id="local" type="button" aria-describedby="local-hint">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1H6l-3 9Z"/>
+        <path d="M3 19h16l3-9H6Z"/>
+      </svg>
+      Choose local folder…
+    </button>
+    <p id="local-hint">Choose an existing workspace or an empty folder to start a new one.</p>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

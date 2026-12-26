@@ -1,5 +1,8 @@
+using System.Net;
 using Sondergraph.Api;
-using Sondergraph.Core;
+using Sondergraph.Api.Community;
+
+var hosted = args.Contains("--hosted", StringComparer.Ordinal);
 
 // Resolve content relative to THIS assembly, not the current working directory.
 //
@@ -9,7 +12,7 @@ using Sondergraph.Core;
 // while reporting a perfectly healthy server.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args,
+    Args = args.Where(arg => arg is not ("--hosted" or Handshake.Flag)).ToArray(),
     ContentRootPath = AppContext.BaseDirectory,
 });
 
@@ -20,10 +23,30 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 // Note: ListenLocalhost(0) throws on .NET 10 - "Dynamic port binding is not supported when
 // binding to localhost" - so this must be Listen(IPAddress.Loopback, 0).
 var requestedPort = ApiOptions.ResolvePort(args, builder.Configuration);
+HostedServer? server = null;
+var site = new CommunitySite(null, null, false);
+if (hosted)
+{
+    try
+    {
+        if (Environment.GetEnvironmentVariable("SONDERGRAPH_HUB_URL") is { Length: > 0 } url)
+            site = Hub.Configure(builder, url);
+        else if (Environment.GetEnvironmentVariable("SONDERGRAPH_COMMUNITY_CONFIG") is { } file)
+            site = CommunityAuth.Configure(builder, file);
+        else
+            server = HostedServer.Configure(builder.Services);
+    }
+    catch (Exception error) when (error is InvalidOperationException or InvalidDataException or IOException
+        or System.Text.Json.JsonException or CommunityError)
+    {
+        Console.Error.WriteLine(error.Message);
+        return 1;
+    }
+}
 
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Listen(System.Net.IPAddress.Loopback, requestedPort);
+    options.Listen(hosted ? IPAddress.Any : IPAddress.Loopback, requestedPort);
 });
 
 // JSON: relaxed escaping so non-ASCII names render readably rather than as \uXXXX. Contact
@@ -35,9 +58,43 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.WriteIndented = false;
 });
 
-builder.Services.AddSingleton<WorkspaceProvider>();
+if (!hosted)
+{
+    builder.Services.AddSingleton<WorkspaceProvider>();
+}
 
+if (hosted && Environment.GetEnvironmentVariable("SONDERGRAPH_DATABASE_URL") is { Length: > 0 } databaseUrl)
+{
+    builder.Services.AddSingleton(_ => new WorkspaceDatabase(databaseUrl,
+        Environment.GetEnvironmentVariable("SONDERGRAPH_WORKSPACE_ID") ?? ""));
+}
+builder.Services.AddCommunity(site);
 var app = builder.Build();
+try
+{
+    if (app.Services.GetService<WorkspaceDatabase>() is { } database)
+    {
+        var workspace = site.HubMode ? null : app.Services.GetRequiredService<WorkspaceProvider>().Resolve().ValueOrThrow();
+        await database.InitializeAsync(workspace, site.FamilyStorage);
+        if (site.HubMode)
+        {
+            var hub = app.Services.GetRequiredService<Hub>();
+            await hub.InitializeAsync();
+            hub.Route(app);
+            hub.Map(app);
+        }
+        else if (site.Standalone) _ = CommunitySession.Read(site.FamilyStorage!, site.Config!, site.OwnerLogin!);
+    }
+}
+catch (Exception e)
+{
+    // Driver exceptions may include connection information.
+    Console.Error.WriteLine(e is InvalidDataException or CommunityError ? e.Message
+        : "PostgreSQL initialization failed. Check credentials, TLS and storage permissions.");
+    return 1;
+}
+if (site.Standalone) CommunityAuth.Protect(app, site);
+server?.Protect(app);
 
 // Serve the built Svelte app, so the UI and the API share an origin and no CORS
 // configuration is needed at all (docs/architecture-precedents.md §3).
@@ -46,7 +103,7 @@ var app = builder.Build();
 // the desktop shell does not need a copy of wwwroot next to the sidecar. That copy was a
 // manual step which any rebuild silently invalidated - the window then reported "no web UI is
 // built" while the build output was perfectly fine.
-var webRoot = ApiOptions.ResolveWebRoot(args);
+var webRoot = hosted ? null : ApiOptions.ResolveWebRoot(args);
 
 if (webRoot is not null)
 {
@@ -70,7 +127,8 @@ else
     app.UseStaticFiles();
 }
 
-app.MapSondergraphEndpoints();
+if (!site.Standalone) app.MapSondergraphEndpoints(hosted);
+app.MapCommunity(site);
 
 // SPA fallback: any unmatched non-API path returns index.html so client-side routing works
 // on a refresh. Deliberately after the API routes so it cannot swallow them.
@@ -80,6 +138,13 @@ app.MapFallback(async context =>
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         await context.Response.WriteAsJsonAsync(new { error = "not found" });
+        return;
+    }
+
+    if (site.Standalone && context.Request.Path.Value is not ("/community" or "/community/")
+        && !(site.HubMode && context.Request.Path == "/hub" && Hub.IsPortal(context)))
+    {
+        context.Response.Redirect(Hub.Home(context.Request));
         return;
     }
 
@@ -101,7 +166,7 @@ app.MapFallback(async context =>
     context.Response.ContentType = "text/plain";
     await context.Response.WriteAsync(
         "sondergraph API is running, but no web UI is built.\n"
-        + "Build it with: pnpm --dir web build\n"
+        + "Build it with: npm --prefix web run build\n"
         + $"API is at http://127.0.0.1:{context.Connection.LocalPort}/api/health\n");
 });
 
@@ -113,6 +178,7 @@ if (Handshake.IsRequested(args))
 }
 
 app.Run();
+return 0;
 
 /// <summary>
 /// Resolves the port to bind from configuration or the environment.

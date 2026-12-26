@@ -1,0 +1,347 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import Avatar from '../Avatar.svelte'
+  import Appearance from '../Appearance.svelte'
+  import Icon from '../Icon.svelte'
+  import SetupBack from '../SetupBack.svelte'
+  import Tree from './Tree.svelte'
+  import Join from './Join.svelte'
+  import Domain from './Domain.svelte'
+  import FromContacts from './FromContacts.svelte'
+  import type { FamilyContact } from './model'
+  import { familyHome } from '../server'
+  import ProfileFields from './ProfileFields.svelte'
+  import { community, relations, seedConfig, type Person, type Session, type Profile, type Link } from './model'
+  import './community.css'
+
+  let { onhome, onworkspace, firstVisit, initialContact }: { onhome?: () => void; onworkspace?: () => void; firstVisit?: boolean; initialContact?:FamilyContact } = $props()
+  type Page = 'Tree' | 'Referrals' | 'Review' | 'Manage' | 'Settings' | 'Profile' | 'Contacts'
+  let candidate = $state<FamilyContact>()
+  let page = $state<Page>('Tree')
+  let session = $state<Session>()
+  let error = $state('')
+  let notice = $state('')
+  let focus = $state('')
+  let busy = $state(false)
+  let referral = $state<{phrase: string; id: string; expires: string}>()
+  let editing = $state('')
+  let draft = $state<Profile>({ name: '' })
+  let from = $state('')
+  let to = $state('')
+  let kind = $state('parent')
+  let phone = $state('')
+  let password = $state('')
+  let newPassword = $state('')
+  let code = $state('')
+  let challenge = $state('')
+  const people = $derived([...(session?.people ?? [])].sort((a,b) => a.profile.name.localeCompare(b.profile.name)))
+  const nameOf = (id?:string) => people.find(p => p.id === id)?.profile.name ?? 'Unknown'
+  function pages(s: Session): Page[] {
+    if (s.preview) return ['Tree', 'Manage', 'Settings']
+    const allowed: Page[] = []
+    if (s.features?.tree) allowed.push('Tree')
+    if (s.admin) allowed.push('Manage', 'Review')
+    if (s.features?.referrals) allowed.push('Referrals')
+    if (s.features?.profile || s.features?.accountSecurity) allowed.push('Settings')
+    return allowed
+  }
+  function home(s: Session): Page {
+    const allowed = pages(s)
+    return allowed.find(p => p.toLowerCase() === s.defaultPage) ?? allowed[0] ?? 'Tree'
+  }
+  const labels = $derived(session ? pages(session) : [])
+
+  async function reload() {
+    error = ''
+    try {
+      const next = await community<Session>('session')
+      if (next.status === 'approved' && session?.status !== 'approved') {
+        if (next.personal && next.admin && firstVisit && onworkspace) { onworkspace(); return }
+        page = home(next)
+        if (initialContact && next.admin) {
+          candidate = initialContact
+          page = 'Contacts'
+        }
+        phone = next.phone ?? ''
+      }
+      session = next
+      if (!next.people.some(p => p.id === focus)) focus = next.myId || ''
+      if (next.status !== 'approved') page = 'Tree'
+      if (!from) from = next.myId || ''
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+      session = undefined
+    }
+  }
+  onMount(() => { reload() })
+
+  function go(next: Page) {
+    error = notice = password = newPassword = code = challenge = ''
+    referral = undefined
+    phone = session?.phone ?? ''
+    page = next
+    if (next === 'Review' || next === 'Tree' || next === 'Referrals') void reload()
+  }
+  function edit(person?: Person) {
+    editing = person?.id ?? ''
+    draft = person ? { ...person.profile } : { name: '' }
+    go('Profile')
+  }
+
+  async function run(task: () => Promise<void>) {
+    if (busy) return
+    busy = true
+    error = notice = ''
+    try { await task() }
+    catch (e) { error = e instanceof Error ? e.message : String(e) }
+    finally { busy = false }
+  }
+
+  function update(route: string, payload: unknown, message: string) {
+    return run(async () => {
+      await community(route, payload)
+      await reload()
+      notice = message
+    })
+  }
+  function logout() {
+    void run(async () => {
+      await community('auth/logout', {})
+      location.replace(familyHome)
+    })
+  }
+  function save(event: SubmitEvent) {
+    event.preventDefault()
+    void run(async () => {
+      const result = await community<{id:string}>('profile', { id: editing, profile: draft, create: !editing })
+      focus = result.id
+      from = result.id
+      await reload()
+      page = editing ? (session?.features?.tree ? 'Tree' : 'Settings') : 'Manage'
+      notice = editing ? 'Profile saved.' : 'Person added. Choose a connection below.'
+    })
+  }
+  function link(edge: Pick<Link, 'from'|'to'|'kind'>, remove = false) {
+    void update('connection', { link: edge, remove }, remove ? 'Connection removed.' : 'Connection added.')
+  }
+  function savePassword(event: SubmitEvent) {
+    event.preventDefault()
+    void run(async () => {
+      if (!challenge) {
+        const result = await community<{challenge:string}>('auth/start', { phone, password, settings:true })
+        challenge = result.challenge
+        password = ''
+      } else {
+        await community('auth/check', { challenge, code, newPassword, settings:true })
+        challenge = code = newPassword = ''
+        await reload()
+        notice = 'Password saved. Sign in with your phone, password and WhatsApp code.'
+      }
+    })
+  }
+</script>
+
+<div class="community">
+  <main>
+    <header class="page-head">
+      <div class="workspace-heading">
+        {#if session?.status === 'approved' && page !== home(session)}
+          {@const start = home(session)}
+          <SetupBack label={start === 'Tree' ? 'Back to family tree' : 'Back to ' + start} onhome={() => go(start)} />
+        {:else if onhome}<SetupBack {onhome} />
+        {:else}<SetupBack />{/if}
+        <div>
+          <span class="family-kicker">{session?.preview ? 'Private family workspace' : 'Family community'}</span>
+          <h1>{session?.name || 'Sondergraph'}</h1>
+        </div>
+      </div>
+      {#if session?.status === 'approved'}
+        <div class="family-account">
+          <Avatar name={nameOf(session.myId)} />
+          <span>{nameOf(session.myId)}<small>{session.admin ? 'Administrator' : 'Member'}</small></span>
+          {#if !session.preview}<button onclick={logout}>Sign out</button>{/if}
+        </div>
+      {/if}
+    </header>
+
+    {#if error}<div class="family-message" role="alert">{error}</div>{/if}
+    {#if notice}<div class="family-message" role="status">{notice}</div>{/if}
+    {#if !session}
+      {#if error}<button onclick={reload}>Try again</button> <button onclick={logout}>Sign out</button>
+      {:else}<p>Opening the community…</p>{/if}
+    {:else if session.status !== 'approved'}
+      <Join {session} {reload} {logout} />
+    {:else}
+      {@const s = session}
+      {#if labels.length > 1}
+      <nav class="view-tabs" aria-label="Family community">
+        {#each labels as label}
+          <button aria-current={label === page ? 'page' : undefined} onclick={() => go(label)}>
+            <Icon name={label === 'Tree' ? 'tree' : label === 'Settings' ? 'settings' : label === 'Referrals' ? 'link' : 'people'} size={17} />
+            {label}{label === 'Review' && s.queue.length ? ' (' + s.queue.length + ')' : ''}
+          </button>
+        {/each}
+        {#if s.admin && onworkspace && !s.preview}
+          <button class="private-workspace" onclick={onworkspace}>Private workspace</button>
+        {/if}
+      </nav>
+      {/if}
+      {#if !labels.length}
+        <p>No member features are enabled. Contact the administrator for access.</p>
+      {:else if page === 'Tree' && s.features?.tree}
+        <Tree session={s} bind:focus {edit} addContact={person => {
+          const destination = s.preview ? 'your personal contacts' : 'your private workspace'
+          if (confirm('Copy ' + person.profile.name + ' and their shared WhatsApp number into ' + destination + '?'))
+            void update('add-contact', { id: person.id }, 'Added to ' + destination + '.')
+        }} />
+      {:else if page === 'Referrals' && s.features?.referrals}
+        <section class="family-card">
+          <span class="family-kicker">One use · 7 days</span>
+          <h2>Invite a relative</h2>
+          {#if !s.preview}
+            <p>Send the link and referral code privately to one person. The first submitted application uses up the code, even if the administrator declines it.</p>
+            <button class="primary" disabled={busy} onclick={() => run(async () => {
+              referral = await community('referrals', {})
+              await reload()
+            })}>Create referral</button>
+            {#if referral}
+              <div class="invitation">
+                <small>Copy this one-time code now. It starts with your first name.</small>
+                <code>{referral.phrase}</code>
+                <button onclick={() => run(async () => {
+                  await navigator.clipboard.writeText(location.origin + familyHome + '\nSecret phrase: ' + referral!.phrase)
+                  notice = 'Invitation copied.'
+                })}>Copy invitation</button>
+              </div>
+            {/if}
+          {/if}
+          {#if s.referrals.length}<h3>Active referrals</h3>{/if}
+          {#each s.referrals as r}
+            <div class="family-row">
+              <span>{nameOf(r.issuer)} · {r.id.slice(0,6)}<small>Expires {new Date(r.expires).toLocaleString()}</small></span>
+              <button disabled={busy} onclick={() => {
+                if (referral?.id === r.id) referral = undefined
+                void update('revoke',{ id:r.id },'Referral revoked.')
+              }}>Revoke</button>
+            </div>
+          {/each}
+        </section>
+      {:else if page === 'Review' && s.admin}
+        <section class="family-card">
+          <h2>Membership requests</h2>
+          {#each s.queue as entry}
+            <article>
+              <span class="family-kicker">{entry.verification} verified · {new Date(entry.submitted).toLocaleDateString()}</span>
+              <h3>{entry.profile.name}</h3>
+              <p>{[entry.profile.occupation, entry.profile.place, entry.profile.about].filter(Boolean).join(' · ')}</p>
+              <p>{relations[entry.relation]} of <strong>{entry.relativeId ? nameOf(entry.relativeId) : entry.newRelative + ' (new person)'}</strong></p>
+              <p>Referred by {nameOf(entry.referrer)}</p>
+              {#if entry.claimId}<p>Requests ownership of <strong>{nameOf(entry.claimId)}</strong>. Approval replaces that profile’s details.</p>{/if}
+              <p>{entry.profile.whatsApp ?? ''} {entry.profile.messenger ?? ''}</p>
+              <button class="primary" disabled={busy} onclick={() => update('review', { id:entry.id, approve:true }, 'Membership approved.')}>Approve</button>
+              <button disabled={busy} onclick={() => update('review', { id:entry.id, approve:false }, 'Request declined.')}>Decline</button>
+            </article>
+          {:else}<p>No requests awaiting approval.</p>{/each}
+          <button onclick={reload}>Refresh requests</button>
+        </section>
+      {:else if page === 'Contacts' && s.admin}
+        <FromContacts {people} {focus} initial={candidate} oncancel={() => go('Manage')}
+          ondone={async id => {
+            await reload()
+            focus = from = id
+            to = ''
+            page = 'Tree'
+            notice = 'Added to the family tree.'
+          }}/>
+      {:else if page === 'Manage' && s.admin}
+        <section class="manage">
+          <div class="manage-heading">
+            <div>
+              <h2>People and relationships</h2>
+              <p>Add relatives before they join. They can claim their profile when they apply.</p>
+            </div>
+            <div class="family-account">
+              <button onclick={() => { candidate=undefined; go('Contacts') }}><Icon name="people" size={17} />From contacts</button>
+              <button class="primary" onclick={() => edit()}><Icon name="plus" size={17} />Add person</button>
+            </div>
+          </div>
+
+          <div class="manage-columns">
+            <div class="family-card">
+              <h3><Icon name="link" />New connection</h3>
+              <form onsubmit={e => { e.preventDefault(); link({ from, to, kind }) }}>
+                <label>Person<select bind:value={from} required>
+                  {#each people as p}<option value={p.id}>{p.profile.name}</option>{/each}
+                </select></label>
+                <label>Is the
+                  <select bind:value={kind}>
+                    {#each Object.entries(relations).filter(([key]) => !['child','adopted-child'].includes(key)) as [key,label]}
+                      <option value={key}>{label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>Of<select required bind:value={to}>
+                  <option value="">Choose another person</option>
+                  {#each people as p}<option disabled={p.id === from} value={p.id}>{p.profile.name}</option>{/each}
+                </select></label>
+                <button class="primary" disabled={busy || !to || from === to}>Add connection</button>
+              </form>
+            </div>
+            <div class="family-card">
+              <h3><Icon name="people" />Connections for {nameOf(from)}</h3>
+              {#each s.links.filter(edge => edge.from === from || edge.to === from) as edge}
+                <div class="family-row">
+                  <Avatar name={nameOf(edge.from)} />
+                  <span>{nameOf(edge.from)}<small>{relations[edge.kind]} of {nameOf(edge.to)}</small></span>
+                  <button disabled={busy} onclick={() => { if (confirm('Remove this connection?')) link(edge, true) }}>Unlink</button>
+                </div>
+              {:else}<p>No connections yet.</p>{/each}
+            </div>
+          </div>
+        </section>
+        {#if s.hub}<section class="family-card"><Domain /></section>{/if}
+      {:else if page === 'Profile' && s.features?.profile}
+        <section class="family-card">
+          <h2>{editing ? 'Edit profile' : 'Add a person'}</h2>
+          <form onsubmit={save}>
+            <ProfileFields bind:profile={draft} />
+            <button class="primary" disabled={busy}>Save profile</button>
+            <button type="button" onclick={() => go(home(s))}>Cancel</button>
+          </form>
+        </section>
+      {:else if page === 'Settings'}
+        <section class="family-card">
+          <Appearance inline />
+          {#if s.features?.profile}
+            <h2>My profile</h2>
+            <button onclick={() => edit(people.find(p => p.id === s.myId))}>Edit my profile</button>
+          {/if}
+          {#if s.preview}
+            <h3>Start a family site</h3>
+            <p>This tree lives in your private workspace. Download it to seed a new family server with the profiles and connections shown here. The file includes shared contact details. Keep it private.</p>
+            <a download="community.local.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(seedConfig(s))}>Download family configuration</a>
+          {:else if s.features?.accountSecurity}
+            <h3>{s.password ? 'Change password' : 'Add a password'}</h3>
+            <p>Once enabled, sign in with your phone, password and a WhatsApp code every time. Facebook sign-in alone will no longer open your account.</p>
+            <form onsubmit={savePassword}>
+              {#if challenge}
+                <label>WhatsApp code<input required autocomplete="one-time-code" inputmode="numeric" bind:value={code} /></label>
+                <button disabled={busy} class="primary">Verify and save password</button>
+                <button type="button" onclick={() => go('Settings')}>Start over</button>
+              {:else}
+                <label>Verification phone<input type="tel" required readonly={!!s.phone} placeholder="+91 98765 43210" bind:value={phone} /></label>
+                {#if s.password}<label>Current password<input type="password" autocomplete="current-password" required bind:value={password} /></label>{/if}
+                <label>New password<input type="password" required autocomplete="new-password" minlength="12" maxlength="256" bind:value={newPassword} /></label>
+                <small>Use at least 12 characters.</small>
+                <button class="primary" disabled={busy}>Send verification code</button>
+              {/if}
+            </form>
+          {/if}
+        </section>
+      {/if}
+    {/if}
+  </main>
+  {#if session}
+    <footer>Started by {session.author} using <a href="https://github.com/elibroftw/sondergraph" rel="noreferrer" target="_blank">Sondergraph</a></footer>
+  {/if}
+</div>

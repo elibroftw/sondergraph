@@ -240,6 +240,8 @@ public sealed class CrossProcessLockTests : IDisposable
         await reader.WaitForExitAsync();
         await child.WaitForExitAsync();
 
+        Assert.True(child.ExitCode == 0, await child.StandardError.ReadToEndAsync());
+        Assert.True(reader.ExitCode == 0, readerOut);
         Assert.DoesNotContain("TORN", readerOut);
         Assert.DoesNotContain("READERROR", readerOut);
         // Guards against the test passing because the reader never ran.

@@ -1,0 +1,15 @@
+services:
+  hub:
+    image: ${SONDERGRAPH_IMAGE:-sondergraph:local}
+    restart: unless-stopped
+    ports: ["127.0.0.1:15182:8080"]
+    volumes: ["/opt/sondergraph-hub/workspace:/workspace:rw,Z"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SONDERGRAPH_HUB_URL: ${SONDERGRAPH_HUB_URL:-https://sondergraph.lenerva.com}
+      SONDERGRAPH_WORKSPACE_ID: ${SONDERGRAPH_WORKSPACE_ID:-lenerva-hub}
+      SONDERGRAPH_DATABASE_URL: ${SONDERGRAPH_DATABASE_URL:?PostgreSQL URI required}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:?Twilio account required}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:?Twilio token required}
+      TWILIO_VERIFY_SERVICE_SID: ${TWILIO_VERIFY_SERVICE_SID:?Twilio Verify service required}

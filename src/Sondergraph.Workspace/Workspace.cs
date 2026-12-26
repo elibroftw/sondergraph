@@ -126,6 +126,41 @@ public sealed class Workspace
     }
 
     /// <summary>
+    /// Opens a user-selected workspace or initializes an empty folder. Only the native
+    /// launcher's explicit selection may create a workspace, never an HTTP request.
+    /// </summary>
+    public static Result<Workspace> OpenFolder(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return Result.Fail<Workspace>(ErrorCode.WorkspaceNotFound,
+                "The selected folder is unavailable. Choose another folder.");
+        }
+
+        var found = Locate(path);
+        if (found.IsOk)
+        {
+            return found;
+        }
+
+        try
+        {
+            if (!Directory.EnumerateFileSystemEntries(path).Any())
+            {
+                return Create(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result.Fail<Workspace>(ErrorCode.WorkspaceInvalid,
+                $"Cannot read the selected folder. {ex.Message}");
+        }
+
+        return Result.Fail<Workspace>(ErrorCode.WorkspaceInvalid,
+            "This folder already contains files. Select a Sondergraph workspace or an empty folder.");
+    }
+
+    /// <summary>
     /// Creates the workspace directory structure at <paramref name="root"/>.
     /// </summary>
     /// <remarks>

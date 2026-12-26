@@ -1,0 +1,21 @@
+# Import this file once at top level. Configure on_demand_tls in the global options first.
+(sondergraph_hub_proxy) {
+    encode zstd gzip
+    @internal path /_domains/*
+    respond @internal 404
+    reverse_proxy 127.0.0.1:15182 {
+        header_up X-Sondergraph-Client {remote_host}
+    }
+}
+
+sondergraph.lenerva.com {
+    import sondergraph_hub_proxy
+}
+
+# Optional catch-all for verified customer domains. Coordinate with existing fallback sites.
+https:// {
+    tls {
+        on_demand
+    }
+    import sondergraph_hub_proxy
+}

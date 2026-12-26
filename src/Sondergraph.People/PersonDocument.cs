@@ -83,6 +83,10 @@ public static class PersonDocument
         }
 
         Yaml.WriteList(output, "friendsWith", person.FriendsWith);
+        if (person.Parents.Count > 0)
+        {
+            Yaml.WriteList(output, "parents", person.Parents);
+        }
 
         // Omitted when unset, since most contacts will never have one recorded.
         if (!string.IsNullOrWhiteSpace(person.Gender))
@@ -216,6 +220,7 @@ public static class PersonDocument
                 : null,
             // Preserved exactly as typed: the user decides the vocabulary.
             FriendsWith = lists.GetValueOrDefault("friendsWith", []),
+            Parents = lists.GetValueOrDefault("parents", []),
             Kind = ParseKind(scalars.GetValueOrDefault("kind")),
             NotAContact = string.Equals(
                 scalars.GetValueOrDefault("notAContact")?.Trim(),

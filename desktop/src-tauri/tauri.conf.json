@@ -4,12 +4,13 @@
   "version": "0.0.1",
   "identifier": "app.sondergraph.desktop",
   "build": {
-    "frontendDist": "./placeholder-dist"
+    "frontendDist": "./launcher"
   },
   "app": {
     "windows": [],
+    "withGlobalTauri": true,
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-src 'none'; form-action 'none'"
     }
   },
   "bundle": {
@@ -28,7 +29,7 @@
     "shortDescription": "Your contacts, mapped.",
     "longDescription": "sondergraph gathers your contacts from the social platforms and exports you already have into a directory you own, then shows them as a single graph.",
     "resources": {
-      "binaries/wwwroot/**/*": "."
+      "binaries/wwwroot/": "wwwroot/"
     }
   }
 }

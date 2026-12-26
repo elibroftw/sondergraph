@@ -225,7 +225,9 @@ public sealed class MaterialiserTests : IDisposable
         var result = report.ValueOrThrow();
         Assert.Equal(0, result.PeopleCreated);
         Assert.Equal(1, result.ProfilelessSkipped);
-        Assert.Equal(1, result.PeopleUpdated);
+        Assert.Equal(1, result.RecordsMerged);
+        // It matched, but all its fields were already present.
+        Assert.Equal(0, result.PeopleUpdated);
 
         var loaded = store.ListAll(out _).ValueOrThrow();
         Assert.Single(loaded);
@@ -266,8 +268,34 @@ public sealed class MaterialiserTests : IDisposable
 
         Assert.True(second.IsOk, second.Message);
         Assert.Equal(0, second.ValueOrThrow().PeopleCreated);
+        Assert.Equal(0, second.ValueOrThrow().PeopleUpdated);
         Assert.Equal(1, second.ValueOrThrow().DeletedSkipped);
         Assert.Empty(store.ListAll(out _).ValueOrThrow());
+    }
+
+    [Fact]
+    public async Task Repeated_vcards_preserve_distinct_namesakes_and_manual_data()
+    {
+        var (store, log) = NewStoreAndLog();
+        var importer = new Materialiser(store, log);
+        var first = Account("vcard", "Robin", "Robin", phones: ["+1 555 0111"]);
+        var second = first with { Phones = ["+1 555 0122"] };
+        var initial = await importer.MaterialiseAsync([first, second]);
+        Assert.Equal(2, initial.ValueOrThrow().PeopleCreated);
+        var saved = store.Load("robin").ValueOrThrow();
+        Assert.True(store.Save(saved with { Name = "Edited", Parents = ["alex"], Tags = ["mine"] }).IsOk);
+        var updated = first with { Emails = ["r@example.invalid"], Groups = ["bookclub"] };
+        var next = await importer.MaterialiseAsync([updated, second]);
+        Assert.Equal(1, next.ValueOrThrow().PeopleUpdated);
+        var stable = await importer.MaterialiseAsync([updated, second]);
+        Assert.Equal(0, stable.ValueOrThrow().PeopleUpdated);
+        Assert.Equal(0, stable.ValueOrThrow().PeopleCreated);
+        var person = store.Load("robin").ValueOrThrow();
+        Assert.Equal("Edited", person.Name);
+        Assert.Equal(["alex"], person.Parents);
+        Assert.Equal(["mine", "bookclub"], person.Tags);
+        Assert.Equal(["+1 555 0111"], person.Phones);
+        Assert.Equal(["r@example.invalid"], person.Emails);
     }
 
     [Fact]

@@ -93,16 +93,11 @@ Docker's (nothing works without the daemon).
 
 #### How the desktop shell hosts the API
 
-Two mechanisms, and the choice is independent of the shell framework:
-
-| Mechanism | How | Used by |
-|---|---|---|
-| **In-process host** | The shell's own process starts Kestrel on a background thread. One process total. | **Photino.NET** (our pick) |
-| **Sidecar subprocess** | The shell spawns the API as a child process, reads a handshake line on stdout, then points its webview at the reported URL. Two processes, supervised. | Tauri's `externalBin` |
-
-Both present the *same* HTTP interface to the webview, so the Svelte app cannot tell the
-difference. In-process is preferred because it deletes the sidecar-lifecycle problem class
-(orphaned backends, handshake races, macOS nested-binary codesigning) rather than managing it.
+The Tauri launcher offers two modes. Local mode starts the bundled API, reads its
+loopback address from stdout, and stops the child on exit. Server mode opens a
+user-selected HTTPS origin in a webview without starting a local child. Each origin
+serves both the Svelte UI and its own API. Hosted mode pins the workspace at startup
+and serializes writes with the workspace lock.
 
 **Critically: the sidecar is the *API server*, not the CLI.** The desktop shell never
 invokes `sg` as a subprocess. Invoking the CLI would mean parsing human-oriented console
@@ -491,17 +486,11 @@ addendum §A.
 
 Three targets, in priority order:
 
-1. **Local dev** — `dotnet run` + `pnpm dev`.
-2. **Docker** — `docker run` with a mounted workspace volume. Note the volume-mount
-   requirements for locking (§5) to work correctly across the container boundary.
-3. **Desktop** — **Photino.NET**, which opens the window and hosts Kestrel in the *same*
-   process. This eliminates the entire API-sidecar-lifecycle problem class (orphaned
-   backends, handshake races, nested-binary codesigning on macOS) rather than solving it.
-   Tauri is the runner-up if the bundler/updater ecosystem is wanted; its caveats are
-   documented in [docs/architecture-precedents.md](./docs/architecture-precedents.md) §6.
-
-   Either way, the desktop shell is a **webview talking to the API**, not a consumer of
-   `Core` and not a caller of the CLI (§2.1).
+1. **Local dev** — `dotnet run` and `npm --prefix web run dev`.
+2. **Docker** — an authenticated server with the whole workspace mounted at
+   `/workspace`. See [self-hosting](./deploy/README.md).
+3. **Desktop** — [Tauri 2](./desktop/README.md) with a self-contained .NET sidecar
+   for local workspaces or an HTTPS connection to a self-hosted workspace.
 
 **On the .NET runtime dependency — reversed from the original plan.** The intent was to
 require users to install the runtime and avoid a large download. The evidence says ship
@@ -555,8 +544,7 @@ Local IPC and the handshake contract are in
    demands it.
 3. **Person identity resolution.** How much automatic matching, and how much user
    confirmation? Auto-merge that guesses wrong is worse than no auto-merge.
-4. ~~**Desktop shell choice.**~~ **Resolved** — Photino.NET; Tauri as runner-up.
-   See [docs/architecture-precedents.md](./docs/architecture-precedents.md) §6.
+4. ~~**Desktop shell choice.**~~ **Resolved** — [Tauri 2](./desktop/README.md).
 5. **Media handling.** Photos/video from social dumps will dominate storage. Git LFS?
    Gitignore `data/`? (Leaning: `data/` is gitignored, with an opt-in encrypted
    export for backup.)

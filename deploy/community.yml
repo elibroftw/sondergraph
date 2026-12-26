@@ -1,0 +1,140 @@
+---
+- name: Run the family site in its own container and workspace
+  hosts: sondergraph_hosts
+  become: true
+  gather_facts: false
+  vars:
+    family_root: /opt/sondergraph-family
+    family_config_path: "{{ sondergraph_family_config | default(playbook_dir + '/community.local.json') }}"
+    family_config: "{{ lookup('ansible.builtin.file', family_config_path) | from_json }}"
+    family_secrets: "{{ family_infisical.secrets }}"
+  handlers:
+    - name: Restart family server
+      community.docker.docker_container:
+        name: sondergraph-family
+        state: started
+        restart: true
+    - name: Validate Caddy
+      ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile
+      changed_when: false
+    - name: Reload Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: reloaded
+  tasks:
+    - name: Check HTTPS origin, landing page, member feature flags and Infisical project
+      tags: [validate]
+      ansible.builtin.assert:
+        that:
+          - family_config.publicOrigin is match('^https://[a-z0-9.-]+$')
+          - family_config.publicOrigin != 'https://family.example.com'
+          - family_config.defaultPage | default('tree') in ['tree', 'referrals', 'settings']
+          - family_config.memberFeatures | default({}) is mapping
+          - family_config.memberFeatures | default({}) | list | difference(['tree', 'contactDetails', 'profile', 'referrals', 'accountSecurity']) | length == 0
+          - family_config.memberFeatures | default({}) | dict2items | map(attribute='value') | reject('boolean') | list | length == 0
+          - sondergraph_infisical_project_id | default('') | length > 0
+        quiet: true
+    - name: Read the dedicated family folder on the controller
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      infisical.vault.read_secrets:
+        url: "{{ sondergraph_infisical_domain | default('https://app.infisical.com') }}"
+        auth_method: universal_auth
+        universal_auth_client_id: "{{ vault_sondergraph_infisical_client_id | default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_ID')) }}"
+        universal_auth_client_secret: "{{ vault_sondergraph_infisical_client_secret | default(lookup('ansible.builtin.env', 'INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET')) }}"
+        project_id: "{{ sondergraph_infisical_project_id }}"
+        env_slug: "{{ sondergraph_infisical_environment | default('prod') }}"
+        path: "{{ sondergraph_family_secret_path | default('/sondergraph-family') }}"
+        as_dict: true
+      register: family_infisical
+      no_log: true
+    - name: Check required credentials and optional Facebook pair
+      ansible.builtin.assert:
+        that:
+          - family_secrets.SONDERGRAPH_COMMUNITY_ADMIN_PHONE | default('') is match('^[+][1-9][0-9]{6,14}$')
+          - family_secrets.TWILIO_ACCOUNT_SID | default('') | length > 0
+          - family_secrets.TWILIO_AUTH_TOKEN | default('') | length > 0
+          - family_secrets.TWILIO_VERIFY_SERVICE_SID | default('') | length > 0
+          - (family_secrets.FACEBOOK_APP_ID | default('') | length > 0) == (family_secrets.FACEBOOK_APP_SECRET | default('') | length > 0)
+      no_log: true
+    - name: Create private storage and config directories
+      ansible.builtin.file:
+        path: "{{ family_root }}/{{ item }}"
+        owner: "1654"
+        group: "1654"
+        mode: "0700"
+        state: directory
+      loop: [workspace, config]
+    - name: Install community configuration
+      ansible.builtin.copy:
+        src: "{{ family_config_path }}"
+        dest: "{{ family_root }}/config/community.json"
+        owner: "1654"
+        group: "1654"
+        mode: "0400"
+      no_log: true
+      notify: Restart family server
+    - name: Run the family site on loopback
+      community.docker.docker_container:
+        name: sondergraph-family
+        image: "{{ sondergraph_image | default('sondergraph:local') }}"
+        pull: "{{ sondergraph_pull | default('never') }}"
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - "127.0.0.1:15181:8080"
+        volumes:
+          - "{{ family_root }}/workspace:/workspace:rw,Z"
+          - "{{ family_root }}/config:/config:ro,Z"
+        cap_drop: [ALL]
+        security_opts: ["no-new-privileges:true"]
+        env:
+          SONDERGRAPH_COMMUNITY_CONFIG: /config/community.json
+          SONDERGRAPH_DATABASE_URL: "{{ family_secrets.SONDERGRAPH_DATABASE_URL | default('') | string }}"
+          SONDERGRAPH_WORKSPACE_ID: "{{ sondergraph_family_workspace_id | default('family') }}"
+          SONDERGRAPH_COMMUNITY_ADMIN_PHONE: "{{ family_secrets.SONDERGRAPH_COMMUNITY_ADMIN_PHONE | string }}"
+          TWILIO_ACCOUNT_SID: "{{ family_secrets.TWILIO_ACCOUNT_SID | string }}"
+          TWILIO_AUTH_TOKEN: "{{ family_secrets.TWILIO_AUTH_TOKEN | string }}"
+          TWILIO_VERIFY_SERVICE_SID: "{{ family_secrets.TWILIO_VERIFY_SERVICE_SID | string }}"
+          FACEBOOK_APP_ID: "{{ family_secrets.FACEBOOK_APP_ID | default('') | string }}"
+          FACEBOOK_APP_SECRET: "{{ family_secrets.FACEBOOK_APP_SECRET | default('') | string }}"
+      no_log: true
+    - name: Apply community config changes before verification
+      ansible.builtin.meta: flush_handlers
+    - name: Verify the anonymous session has no family records
+      ansible.builtin.uri:
+        url: http://127.0.0.1:15181/api/community/session
+        headers:
+          Host: "{{ family_config.publicOrigin | urlsplit('hostname') }}"
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+      register: family_result
+      until: >-
+        family_result.json.status | default('') == 'anonymous' and
+        not family_result.json.preview and
+        family_result.json.defaultPage == family_config.defaultPage | default('tree') and
+        family_result.json.features is none and
+        family_result.json.people | length == 0 and
+        family_result.json.name == family_config.name
+      retries: 15
+      delay: 2
+      no_log: true
+    - name: Verify the private administrator workspace is unavailable anonymously
+      ansible.builtin.uri:
+        url: http://127.0.0.1:15181/api/people
+        headers:
+          Host: "{{ family_config.publicOrigin | urlsplit('hostname') }}"
+        status_code: 404
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+      no_log: true
+    - name: Install the family proxy snippet without replacing the shared Caddyfile
+      ansible.builtin.copy:
+        src: community.caddy
+        dest: /etc/caddy/sondergraph-family.caddy
+        mode: "0644"
+      notify: [Validate Caddy, Reload Caddy]

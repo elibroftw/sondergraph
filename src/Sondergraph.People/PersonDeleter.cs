@@ -103,7 +103,9 @@ public sealed class PersonDeleter
                 ? null
                 : other.KnownThrough;
 
-            if (mutuals.Count == other.FriendsWith.Count && introducer == other.KnownThrough)
+            var parents = other.Parents.Where(id => !string.Equals(id, person.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (mutuals.Count == other.FriendsWith.Count && introducer == other.KnownThrough
+                && parents.Count == other.Parents.Count)
             {
                 continue;
             }
@@ -121,6 +123,7 @@ public sealed class PersonDeleter
             var saved = _store.Save(other with
             {
                 FriendsWith = mutuals,
+                Parents = parents,
                 KnownThrough = introducer,
                 UpdatedAt = DateOnly.FromDateTime(DateTime.UtcNow),
             });

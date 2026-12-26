@@ -61,7 +61,7 @@ public sealed record FriendNetwork(IReadOnlyList<GraphNode> Nodes, IReadOnlyList
 public static class FriendGraph
 {
     /// <summary>Builds a network from the people in a workspace.</summary>
-    public static FriendNetwork Build(IReadOnlyList<Person> people)
+    public static FriendNetwork Build(IReadOnlyList<Person> people, bool includeUnlinked = false)
     {
         ArgumentNullException.ThrowIfNull(people);
 
@@ -84,8 +84,7 @@ public static class FriendGraph
 
         // Every contact the user knows gets an edge to the centre, but only the connected
         // ones are drawn as free-standing nodes; otherwise the picture is 1,700 spokes.
-        var drawn = connected
-            .Select(id => byId[id])
+        var drawn = people.Where(p => includeUnlinked || connected.Contains(p.Id))
             // The self record is the centre, not a spoke: an edge from the centre to itself
             // would draw a loop around the middle of the graph.
             .Where(p => !p.IsMe)
@@ -101,7 +100,7 @@ public static class FriendGraph
         // Using the real record means clicking the centre shows an ordinary person, and the
         // edges below point at a record that actually exists.
         var self = people.FirstOrDefault(p => p.IsMe);
-        var centreId = self?.Id ?? "me";
+        var centreId = self?.Id ?? (byId.ContainsKey("me") ? "_centre" : "me");
         var centreName = self?.Name ?? "You";
 
         // Degree is the number of spokes. The rings below exclude the self record, so this is

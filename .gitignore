@@ -25,6 +25,10 @@ publish/
 # See DESIGN.md §10 open question 5: leaning toward keeping data/ out of git,
 # with an opt-in encrypted export for backup instead.
 data/
+deploy/community.local.json
+deploy/community.env
+deploy/hub.env
+mobile/dist/
 
 # local tooling
 .vs/

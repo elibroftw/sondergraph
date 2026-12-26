@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import { api, ApiError } from './api'
 
   let {
@@ -7,7 +8,7 @@
   }: { current: string | null; onswitched: () => void } = $props()
 
   let browsing = $state(false)
-  let path = $state(current ?? '')
+  let path = $state('')
   let parent = $state<string | null>(null)
   let isWorkspace = $state(false)
   let directories = $state<{ name: string; path: string; isWorkspace: boolean }[]>([])
@@ -50,21 +51,13 @@
     return e instanceof Error ? e.message : String(e)
   }
 
-  function shorten(value: string): string {
-    // Show enough of the tail to recognise the workspace. Two segments was too little:
-    // "…/Documents/Sonder Graph Data" is already the useful part, and "…/Sonder Graph Data"
-    // alone is ambiguous when several workspaces share a parent name.
-    //
-    // The button is capped by CSS and ellipsises as a last resort, so showing more here is
-    // safe - the layout degrades rather than overflowing.
-    const parts = value.split('/').filter(Boolean)
-    return parts.length > 4 ? '…/' + parts.slice(-4).join('/') : value
-  }
+  const folder = $derived(current?.split(/[\\/]/).filter(Boolean).at(-1) || current)
 </script>
 
-<button class="workspace-btn" onclick={() => open()} title={current ?? 'No workspace'}>
-  <span class="workspace-label">data</span>
-  <span class="workspace-path">{current ? shorten(current) : 'not set'}</span>
+<button class="workspace-btn" onclick={() => open(current ?? undefined)} title={current ?? 'No workspace'}>
+  <Icon name="folder" size={17} />
+  <span class="workspace-path">{folder || 'Choose workspace'}</span>
+  <Icon name="down" size={14} />
 </button>
 
 {#if browsing}
@@ -80,7 +73,7 @@
 
     <div class="picker-actions">
       {#if parent}
-        <button disabled={busy} onclick={() => open(parent)}>↑ Up</button>
+        <button disabled={busy} onclick={() => open(parent ?? undefined)}>↑ Up</button>
       {/if}
       {#if isWorkspace}
         <button class="primary" disabled={busy} onclick={() => choose(path)}>

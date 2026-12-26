@@ -99,9 +99,7 @@ public sealed class GazetteerStore
 
         System.IO.Directory.CreateDirectory(_workspace.DataDirectory);
 
-        AtomicFile.WriteAllText(File, JsonSerializer.Serialize(payload, WriteOptions) + "\n");
-
-        return Result.Ok();
+        return AtomicFile.WriteAllText(File, JsonSerializer.Serialize(payload, WriteOptions) + "\n");
     }
 
     /// <summary>Every distinct place named on a person, in the order first seen.</summary>

@@ -1,0 +1,14 @@
+all:
+  children:
+    sondergraph_hosts:
+      hosts:
+        contacts.example.com:
+          ansible_user: almalinux
+      vars:
+        sondergraph_infisical_project_id: "replace-with-project-id"
+        sondergraph_infisical_environment: prod
+        sondergraph_infisical_secret_path: /sondergraph
+        sondergraph_infisical_domain: https://app.infisical.com
+        # Use a tag loaded on the host, or a registry image with pull set to always.
+        sondergraph_image: sondergraph:local
+        sondergraph_pull: never

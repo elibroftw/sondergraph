@@ -21,13 +21,39 @@ namespace Sondergraph.Api;
 /// </remarks>
 public sealed class WorkspaceProvider
 {
+    internal WorkspaceProvider(Workspace workspace)
+    {
+        _configured = workspace.Root;
+        _current = Result.Ok(workspace);
+        IsHosted = true;
+    }
+
+    internal bool IsHosted { get; }
+
     private readonly Lock _gate = new();
     private Result<Workspace> _current;
     private string? _configured;
+    private readonly string? _recentFile;
+
+    private void RememberFolder()
+    {
+        if (_recentFile is null || !_current.IsOk) return;
+        var saved = AtomicFile.WriteAllText(_recentFile, _current.ValueOrThrow().Root);
+        if (!saved.IsOk) Console.Error.WriteLine("Could not save the recent workspace preference.");
+    }
 
     /// <summary>Creates a provider that resolves the workspace on first use.</summary>
     public WorkspaceProvider(IConfiguration configuration)
     {
+        if (configuration["desktop-workspace"] is { Length: > 0 } selected)
+        {
+            _configured = selected;
+            _current = Workspace.OpenFolder(selected);
+            _recentFile = Environment.GetEnvironmentVariable("SONDERGRAPH_RECENT_FILE");
+            RememberFolder();
+            return;
+        }
+
         _configured = configuration["workspace"]
             ?? Environment.GetEnvironmentVariable(Workspace.EnvironmentVariable);
 
@@ -65,10 +91,8 @@ public sealed class WorkspaceProvider
     /// would leave every request failing after one mistyped directory.
     /// </para>
     /// <para>
-    /// Deliberately in-memory only. Persisting the choice would mean the server's data source
-    /// changes on the next launch because of something clicked months ago, which is a
-    /// surprising and hard-to-undo state. The path stays a startup decision; this endpoint is
-    /// for changing it within a session.
+    /// Desktop remembers the successful choice for its launcher. Standalone API sessions
+    /// keep their configured startup path.
     /// </para>
     /// </remarks>
     public Result<Workspace> Switch(string path)
@@ -90,6 +114,7 @@ public sealed class WorkspaceProvider
         {
             _configured = expanded;
             _current = candidate;
+            RememberFolder();
             return _current;
         }
     }
@@ -129,24 +154,31 @@ public sealed class WorkspaceProvider
 /// Core results to status codes. The mapping is deliberately mechanical so the two shells
 /// cannot drift in substance.
 /// </remarks>
-public static class SondergraphEndpoints
+public static partial class SondergraphEndpoints
 {
     /// <summary>Registers every sondergraph endpoint.</summary>
-    public static void MapSondergraphEndpoints(this WebApplication app)
+    public static void MapSondergraphEndpoints(this IEndpointRouteBuilder app, bool hosted = false)
     {
         var api = app.MapGroup("/api");
 
         api.MapGet("/health", Health);
 
-        // Switches the data source for this session. The UI needs this because the workspace
-        // was previously a startup-only decision: it came from --workspace or an environment
-        // variable, and a user running without either got whatever was in the current
-        // directory with no way to point the app elsewhere.
-        api.MapPost("/workspace", SwitchWorkspace);
+        if (!hosted)
+        {
+            app.MapPost("/api/workspace", SwitchWorkspace);
+            api.MapGet("/workspace/browse", BrowseWorkspaces);
+            api.MapGet("/appearance", (WorkspaceProvider provider) => Appearance(provider, null));
+            api.MapPost("/appearance", (WorkspaceProvider provider, AccentSetting preference) => Appearance(provider, preference));
+        }
 
-        // Directories the workspace picker can offer, so the user does not have to type an
-        // absolute path from memory.
-        api.MapGet("/workspace/browse", BrowseWorkspaces);
+        api.AddEndpointFilter(HostedServer.LockWrites);
+        api.MapGet("/sites", SavedSites);
+        api.MapPost("/sites", UpdateSites);
+        api.MapGet("/contacts/exports", ListExports);
+        // Parse before taking the write lock so slow uploads don't block edits.
+        app.MapPost("/api/contacts/refresh", RefreshContacts)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUpload));
+
         api.MapGet("/stats", Stats);
         api.MapGet("/people", ListPeople);
         api.MapPost("/people", CreatePerson);
@@ -220,6 +252,8 @@ public static class SondergraphEndpoints
         api.MapDelete("/people/{id}/friends", RemoveFriend);
         api.MapDelete("/people/{id}", DeletePerson);
         api.MapGet("/graph", GetGraph);
+        api.MapPatch("/graph/parent", SetParent);
+        api.MapPatch("/graph/place", SetCoordinates);
         api.MapGet("/graph/tags", GetTagGraph);
 
         // Merging. POST /api/merges creates one; DELETE reverses it. Both are explicit
@@ -247,6 +281,7 @@ public static class SondergraphEndpoints
             status = "ok",
             version = SondergraphVersion.Version,
             protocol = SondergraphVersion.Protocol,
+            hosted = provider.IsHosted,
             // Both branches must be the same anonymous type, so the failure case carries
             // nulls for the fields it cannot supply rather than a different shape. A client
             // can then read `.workspace.ok` without a type switch.
@@ -472,7 +507,7 @@ public static class SondergraphEndpoints
     }
 
     /// <summary>The tag landscape: every meaningful tag, largest first.</summary>
-    private static IResult GetTagGraph(WorkspaceProvider provider)
+    private static IResult GetTagGraph(WorkspaceProvider provider, bool? reachable)
     {
         var store = provider.Store();
 
@@ -488,7 +523,8 @@ public static class SondergraphEndpoints
             return Problem(loaded.Code, loaded.Message, loaded.Hint);
         }
 
-        var network = TagGraph.Build(loaded.ValueOrThrow());
+        var people = loaded.ValueOrThrow();
+        var network = TagGraph.Build(reachable == true ? people.Where(p => p.Phones.Count > 0).ToList() : people);
 
         return Results.Ok(new
         {
@@ -503,7 +539,7 @@ public static class SondergraphEndpoints
         });
     }
 
-    private static IResult GetGraph(WorkspaceProvider provider)
+    private static IResult GetGraph(WorkspaceProvider provider, bool? includeUnlinked, bool? reachable)
     {
         var store = provider.Store();
 
@@ -519,7 +555,9 @@ public static class SondergraphEndpoints
             return Problem(loaded.Code, loaded.Message, loaded.Hint);
         }
 
-        var network = FriendGraph.Build(loaded.ValueOrThrow());
+        var people = loaded.ValueOrThrow();
+        var network = FriendGraph.Build(reachable == true
+            ? people.Where(p => p.IsMe || p.Phones.Count > 0).ToList() : people, includeUnlinked == true);
 
         return Results.Ok(new
         {
@@ -967,6 +1005,8 @@ public static class SondergraphEndpoints
         string? platform,
         string? place,
         bool? fixes,
+        bool? reachable,
+        bool? network,
         int? limit)
     {
         var store = provider.Store();
@@ -1016,6 +1056,11 @@ public static class SondergraphEndpoints
             people = people.Where(p => p.NeedsFixing);
         }
 
+        if (reachable == true)
+        {
+            people = people.Where(p => p.Phones.Count > 0);
+        }
+
         if (!query.IsEmpty)
         {
             people = people.Where(query.Matches);
@@ -1049,6 +1094,11 @@ public static class SondergraphEndpoints
             .ThenByDescending(p => p.Sources.Distinct(StringComparer.OrdinalIgnoreCase).Count())
             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
+
+        if (network == true)
+        {
+            return NetworkContacts(provider.Resolve().ValueOrThrow(), materialised);
+        }
 
         var total = materialised.Count;
 

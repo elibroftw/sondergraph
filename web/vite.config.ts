@@ -7,6 +7,7 @@ import { defineConfig } from 'vite'
 // In dev, the proxy forwards /api to the API process, so the same relative fetch('/api/...')
 // works in both modes and the client needs no environment switching.
 export default defineConfig({
+  base: './',
   plugins: [svelte()],
   build: {
     outDir: '../src/Sondergraph.Api/wwwroot',

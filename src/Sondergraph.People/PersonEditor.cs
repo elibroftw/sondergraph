@@ -34,6 +34,45 @@ public sealed class PersonEditor
     public Result SetTier(string personId, ContactTier tier) =>
         Mutate(personId, person => person with { Tier = tier });
 
+    /// <summary>Edits a parent link without creating a loop in the family tree.</summary>
+    public Result SetParent(string childId, string parentId, bool remove, MergeLog merges)
+    {
+        ArgumentNullException.ThrowIfNull(merges);
+        var all = _store.LoadAllIncludingDeleted();
+        if (!all.IsOk) return Result.Fail(all.Code, all.Message, all.Hint);
+        var people = all.ValueOrThrow().ToDictionary(p => p.Id, StringComparer.Ordinal);
+        if (!people.TryGetValue(childId, out var child) || !people.TryGetValue(parentId, out var parent)
+            || !child.IsPerson || !parent.IsPerson || child.NotAContact || parent.NotAContact)
+        {
+            return Result.Fail(ErrorCode.Unknown, "Choose two people in this workspace.");
+        }
+
+        string Resolve(string id) => merges.FindAbsorbing(id)?.SurvivorId ?? id;
+        if (remove)
+        {
+            return Mutate(childId, p => p with { Parents = p.Parents.Where(id => Resolve(id) != parentId).ToList() });
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ancestors = new Stack<string>();
+        ancestors.Push(parentId);
+        while (ancestors.TryPop(out var id))
+        {
+            if (id == childId)
+            {
+                return Result.Fail(ErrorCode.Unknown, "This would make someone their own ancestor.");
+            }
+            if (seen.Add(id) && people.TryGetValue(id, out var person))
+            {
+                foreach (var next in person.Parents) ancestors.Push(Resolve(next));
+            }
+        }
+
+        return child.Parents.Any(id => Resolve(id) == parentId)
+            ? Result.Ok()
+            : Mutate(childId, p => p with { Parents = [.. p.Parents, parentId] });
+    }
+
     /// <summary>Sets how this person prefers to be contacted, or clears it.</summary>
     /// <remarks>
     /// The channel is normalised on write, so "Signal" and "signal" cannot become two entries

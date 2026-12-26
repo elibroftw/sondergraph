@@ -109,7 +109,8 @@ public sealed class Materialiser
         ArgumentNullException.ThrowIfNull(records);
 
         var list = records.ToList();
-        var loaded = _store.ListAll(out var warnings);
+        // Include hidden contacts in identity resolution to avoid recreating them.
+        var loaded = _store.LoadAllIncludingDeleted();
 
         if (!loaded.IsOk)
         {
@@ -156,9 +157,16 @@ public sealed class Materialiser
 
             progress?.Invoke(account.DisplayName ?? account.Handle);
 
-            var existingId = keys
+            var matches = keys
                 .Select(k => index.GetValueOrDefault(k))
-                .FirstOrDefault(id => id is not null);
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            if (account.Platform == "vcard" && matches.Count > 1)
+            {
+                // The phone and email identify different people. Leave both alone.
+                skipped++;
+                continue;
+            }
+            var existingId = matches.FirstOrDefault();
 
             // A record whose identifier was previously absorbed into another person must
             // not resurrect the duplicate. Without this check, every ingest run recreates
@@ -174,8 +182,17 @@ public sealed class Materialiser
 
             if (existingId is not null && byId.TryGetValue(existingId, out var existing))
             {
-                byId[existingId] = Enrich(existing, account, record.Platform);
-                touchedIds.Add(existingId);
+                if (existing.NotAContact)
+                {
+                    skipped++;
+                    continue;
+                }
+                var enriched = Enrich(existing, account, record.Platform);
+                if (!ReferenceEquals(enriched, existing))
+                {
+                    byId[existingId] = enriched;
+                    touchedIds.Add(existingId);
+                }
                 mergedRecords++;
 
                 foreach (var key in keys)
@@ -199,6 +216,20 @@ public sealed class Materialiser
             }
 
             var id = _store.AllocateId(account.DisplayName ?? account.Handle);
+            // Two vCards may share a name while having different phone numbers.
+            // Reserve ids created earlier in this batch as well as those on disk.
+            if (account.Platform == "vcard" && byId.TryGetValue(id, out var namesake)
+                && (namesake.Phones.Count > 0 || namesake.Emails.Count > 0)
+                && (account.Phones.Count > 0 || account.Emails.Count > 0))
+            {
+                var prefix = Person.DeriveId(account.DisplayName ?? account.Handle);
+                var suffix = 2;
+                do
+                {
+                    id = $"{prefix}-{suffix++}";
+                }
+                while (byId.ContainsKey(id) || _store.Exists(id));
+            }
 
             // AllocateId reuses an existing id when the derived slug collides and the names
             // match, because that is what makes re-ingest idempotent. Here, though, no strong
@@ -221,8 +252,17 @@ public sealed class Materialiser
 
             if (byId.TryGetValue(id, out var claimed))
             {
-                byId[id] = Enrich(claimed, account, record.Platform);
-                touchedIds.Add(id);
+                if (claimed.NotAContact)
+                {
+                    skipped++;
+                    continue;
+                }
+                var enriched = Enrich(claimed, account, record.Platform);
+                if (!ReferenceEquals(enriched, claimed))
+                {
+                    byId[id] = enriched;
+                    touchedIds.Add(id);
+                }
                 mergedRecords++;
             }
             else
@@ -249,7 +289,7 @@ public sealed class Materialiser
             }
         }
 
-        var candidates = FindCandidates(byId.Values);
+        var candidates = FindCandidates(byId.Values.Where(p => !p.NotAContact));
 
         await Task.CompletedTask.ConfigureAwait(false);
 
@@ -332,7 +372,8 @@ public sealed class Materialiser
         //
         // Scoped by platform ("handle:instagram:ada") so the same handle on two platforms
         // does not merge two different people.
-        if (!string.IsNullOrWhiteSpace(account.Handle))
+        // The vCard handle is just FN. Prefer actual contact details when available.
+        if (!string.IsNullOrWhiteSpace(account.Handle) && (account.Platform != "vcard" || keys.Count == 0))
         {
             keys.Add($"handle:{account.Platform.ToLowerInvariant()}:{PlatformAccount.NormaliseHandle(account.Handle)}");
         }
@@ -391,6 +432,7 @@ public sealed class Materialiser
             Phones = account.Phones.Distinct(StringComparer.Ordinal).ToList(),
             Emails = account.Emails.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             Tags = account.Groups.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Locations = account.Locations,
             Accounts =
             [
                 PlatformAccount.Create(
@@ -471,11 +513,37 @@ public sealed class Materialiser
                 ? person.Sources
                 : [.. person.Sources, platform];
 
+        var tags = person.Tags.ToList();
+        foreach (var group in account.Groups)
+        {
+            if (!tags.Contains(group, StringComparer.OrdinalIgnoreCase))
+            {
+                tags.Add(group);
+            }
+        }
+        var name = string.IsNullOrWhiteSpace(person.Name) ? account.DisplayName ?? account.Handle : person.Name;
+        var locations = person.Locations.ToList();
+        foreach (var location in account.Locations)
+        {
+            if (!locations.Any(l => string.Equals(l.Place, location.Place, StringComparison.OrdinalIgnoreCase)))
+            {
+                locations.Add(location);
+            }
+        }
+        if (phones.Count == person.Phones.Count && emails.Count == person.Emails.Count
+            && accounts.Count == person.Accounts.Count && sources.Count == person.Sources.Count
+            && tags.Count == person.Tags.Count && name == person.Name && locations.Count == person.Locations.Count)
+        {
+            return person;
+        }
+
         return person with
         {
             // Only adopt the record's name if the person has none. A name the user edited
             // outranks whatever the platform calls them.
-            Name = string.IsNullOrWhiteSpace(person.Name) ? account.DisplayName ?? account.Handle : person.Name,
+            Name = name,
+            Tags = tags,
+            Locations = locations,
             Phones = phones,
             Emails = emails,
             Accounts = accounts,

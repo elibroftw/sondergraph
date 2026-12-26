@@ -34,7 +34,7 @@ public sealed class VCardParser : IPlatformParser
     public string DisplayName => "vCard contacts";
 
     /// <inheritdoc />
-    public int ParserVersion => 1;
+    public int ParserVersion => 2;
 
     /// <inheritdoc />
     public bool CanParse(IRawSource source)
@@ -86,10 +86,10 @@ public sealed class VCardParser : IPlatformParser
     }
 
     /// <summary>Parses one vCard file's contents.</summary>
-    private static IEnumerable<ParsedRecord> ParseFile(
+    internal static IEnumerable<ParsedRecord> ParseFile(
         string raw,
         string sourcePath,
-        IRawSource source,
+        IRawSource? source,
         ParseContext context)
     {
         // Unfold BEFORE anything else. A folded value spans lines, so every later step
@@ -225,7 +225,7 @@ public sealed class VCardParser : IPlatformParser
         string card,
         string version,
         string sourcePath,
-        IRawSource source,
+        IRawSource? source,
         ParseContext context)
     {
         string? formatted = null;
@@ -237,6 +237,7 @@ public sealed class VCardParser : IPlatformParser
         var phones = new List<string>();
         var emails = new List<string>();
         var groups = new List<string>();
+        var locations = new List<ContactLocation>();
         var extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         var declarations = new List<VCardProperty>();
@@ -325,8 +326,8 @@ public sealed class VCardParser : IPlatformParser
                     break;
 
                 case "CATEGORIES":
-                    groups.AddRange(SplitEscaped(property.Value, ',').Select(g => g.Trim()));
-                    groups.AddRange(SplitEscaped(property.Value, ';').Select(g => g.Trim()));
+                    groups.AddRange(SplitEscaped(property.Value, property.Value.Contains(',') ? ',' : ';')
+                        .Select(g => g.Trim()).Where(g => g.Length != 0));
                     break;
 
                 case "NOTE":
@@ -338,7 +339,8 @@ public sealed class VCardParser : IPlatformParser
                     break;
 
                 case "ADR":
-                    var address = string.Join(", ", SplitEscaped(property.Value, ';')
+                    var fields = SplitEscaped(property.Value, ';');
+                    var address = string.Join(", ", fields
                         .Select(p => p.Trim())
                         .Where(p => p.Length > 0));
                     if (address.Length > 0)
@@ -346,9 +348,20 @@ public sealed class VCardParser : IPlatformParser
                         extra["address"] = address;
                     }
 
+                    // Only promote the locality, region and country to the map.
+                    if (fields.Count > 3 && !string.IsNullOrWhiteSpace(fields[3]))
+                    {
+                        var locality = string.Join(", ", new[] { fields[3], fields.ElementAtOrDefault(4), fields.ElementAtOrDefault(6) }
+                            .OfType<string>().Select(s => s.Trim()).Where(s => s.Length != 0));
+                        var types = property.ParametersFor("TYPE", version);
+                        var kind = types.Contains("HOME", StringComparer.OrdinalIgnoreCase) ? LocationKind.Home
+                            : types.Contains("WORK", StringComparer.OrdinalIgnoreCase) ? LocationKind.Work : LocationKind.Other;
+                        locations.Add(new ContactLocation(locality, kind));
+                    }
+
                     break;
 
-                case "PHOTO":
+                case "PHOTO" when source is not null:
                     ReadPhoto(property, version, source, sourcePath, ref photoRef, ref photoBytes, extra, context);
                     break;
             }
@@ -391,7 +404,7 @@ public sealed class VCardParser : IPlatformParser
         // The lookup is against the source's real file list, never a reconstructed path:
         // display names contain spaces, emoji and mixed case, and rebuilding a filename from
         // FN would break on Unicode normalisation differences that are invisible in a diff.
-        if (photoRef is null && photoBytes is null && extra.ContainsKey("photoUrl"))
+        if (source is not null && photoRef is null && photoBytes is null && extra.ContainsKey("photoUrl"))
         {
             var sibling = FindSiblingPhoto(source, sourcePath, name);
 
@@ -417,6 +430,7 @@ public sealed class VCardParser : IPlatformParser
             // Same rule here: a vCard can be synced from anything, including a mailbox.
             Emails = [.. ContactEmails.KeepPersonAddresses(emails)],
             Groups = groups.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Locations = locations.DistinctBy(l => l.Place, StringComparer.OrdinalIgnoreCase).ToList(),
             PhotoPath = photoRef,
             PhotoBytes = photoBytes,
             Extra = extra,

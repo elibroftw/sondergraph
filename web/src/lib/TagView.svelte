@@ -1,12 +1,15 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import * as d3 from 'd3'
   import { api, ApiError } from './api'
   import { tierHue } from './format'
 
   let {
     onselect = () => {},
+    reachable = false,
   }: {
     onselect?: (id: string) => void
+    reachable?: boolean
   } = $props()
 
   type Group = { tag: string; count: number; members: { id: string; name: string; tier: string }[] }
@@ -35,8 +38,8 @@
    * which cluster is which, at a glance, when tags interleave.
    */
   const palette = [
-    '#22d3ee',
-    '#a78bfa',
+    '#9274f6',
+    '#2bc3b0',
     '#f472b6',
     '#34d399',
     '#fbbf24',
@@ -158,47 +161,20 @@
     const width = svgElement.clientWidth || 900
     const height = svgElement.clientHeight || 560
 
-    const largest = Math.max(...groups.map((g) => g.count))
+    svg.attr('viewBox', `0 0 ${width} ${height}`)
 
-    // Area, not radius, encodes the count: a tag with twice the people gets twice the ink.
-    // Scaling the radius directly made the biggest tag look four times the size of a tag with
-    // a quarter of the people.
-    // Scale the whole field to the canvas. A fixed maximum looked right with a dozen tags and
-    // made most of them invisible with two dozen, because the packer ran out of room and had
-    // nowhere legal left to put them.
-    //
-    // Total ink is bounded by the area, then each bubble takes a share of it proportional to
-    // the square root of its count - area, not radius, so a tag with four times the people is
-    // four times the size rather than sixteen.
-    // 0.30 rather than 0.42 of the canvas: the packer needs slack around each circle to find
-    // a legal spot, and at 0.42 most tags fell through to the overlap fallback.
-    const area = width * height * 0.30
-    const totalWeight = groups.reduce((sum, g) => sum + Math.sqrt(g.count), 0)
-    const unit = Math.sqrt(area / Math.max(totalWeight, 1))
-
-    const radiusFor = (count: number) => {
-      // A floor keeps single-person tags clickable; the cap stops huge tags becoming the
-      // whole picture while tiny ones vanish.
-      const raw = Math.sqrt(count) * unit * 0.5
-
-      return Math.max(22, Math.min(raw, Math.min(width, height) * 0.2))
-    }
-
-    // Room outside the bubble for the orbit ring and the member labels.
-    //
-    // A fixed 26px pad was too small: the dot sits 12px out, but its name is drawn beside it,
-    // so names hung off the right edge. Reserving the *full* width of the longest name is the
-    // other extreme - it wants ~130px on all four sides of every bubble, which cannot fit 22
-    // tags on one canvas. So the reserve covers a typical label and the labels themselves are
-    // clipped to what was reserved. Names are available in full on hover (the <title>) and by
-    // clicking through, which is where they matter.
-    const outerFor = (group: Group) => radiusFor(group.count) + ORBIT_RESERVE
+    // Reserve room for people around each group. Area represents member count,
+    // with limits so the smallest tags stay usable and the largest stay in frame.
+    const total = groups.reduce((sum, group) => sum + group.count, 0)
+    const unit = Math.sqrt(width * height * .23 / (Math.PI * Math.max(total, 1)))
+    const radiusFor = (count: number) =>
+      Math.max(31, Math.min(Math.sqrt(count) * unit, Math.min(width, height) * .23))
 
     const placed = pack(
       groups.map((g, index) => ({
         index,
         radius: radiusFor(g.count),
-        outer: outerFor(g),
+        outer: radiusFor(g.count) + ORBIT_RESERVE,
       })),
       width,
       height,
@@ -226,10 +202,12 @@
       .append('circle')
       .attr('r', (d) => d.radius)
       .attr('fill', (d) => palette[d.index % palette.length])
-      .attr('fill-opacity', 0.16)
+      .attr('fill-opacity', 0.14)
       .attr('stroke', (d) => palette[d.index % palette.length])
       .attr('stroke-opacity', 0.75)
-      .attr('stroke-width', 1.5)
+      .attr('stroke-width', 1.4)
+
+    bubble.append('title').text(d => groups[d.index].tag)
 
     // The tag name, above the count. Truncated rather than wrapped: a bubble is a fixed
     // shape, and text spilling outside it reads as a different tag's label.
@@ -238,8 +216,8 @@
       .attr('text-anchor', 'middle')
       .attr('y', (d) => (d.radius > 46 ? -2 : 0))
       .attr('font-size', (d) => Math.max(11, Math.min(16, d.radius * 0.32)))
-      .attr('font-weight', 600)
-      .attr('fill', 'rgba(20, 28, 44, 0.92)')
+      .attr('font-weight', 750)
+      .attr('fill', 'var(--text)')
       .attr('pointer-events', 'none')
       .text((d) => {
         const label = groups[d.index].tag
@@ -265,54 +243,79 @@
       .attr('text-anchor', 'middle')
       .attr('y', (d) => (d.radius > 46 ? 16 : 14))
       .attr('font-size', (d) => Math.max(10, Math.min(13, d.radius * 0.26)))
-      .attr('fill', 'rgba(40, 52, 72, 0.75)')
+      .attr('fill', 'var(--secondary)')
       .attr('pointer-events', 'none')
       .text((d) => String(groups[d.index].count))
 
     // Members orbit the tag: a small dot per person, tinted by relationship tier, so the view
     // shows who is filed where and not only how many.
+    const dots = placed.flatMap((p) => {
+      const group = groups[p.index]
+      const shown = group.members.slice(0, MAX_MEMBERS)
+      const ringRadius = p.radius + 13
+
+      return shown.map((member, i) => {
+        const angle = (2 * Math.PI * i) / Math.max(shown.length, 1) - Math.PI / 2
+
+        return {
+          ...member,
+          tag: group.tag,
+          right: Math.cos(angle) >= 0,
+          x: p.x + Math.cos(angle) * ringRadius,
+          y: p.y + Math.sin(angle) * ringRadius,
+        }
+      })
+    })
     const orbit = root
       .append('g')
       .selectAll('g')
-      .data(
-        placed.flatMap((p) => {
-          const group = groups[p.index]
-          const shown = group.members.slice(0, MAX_MEMBERS)
-          const ringRadius = p.radius + 12
-
-          return shown.map((member, i) => {
-            const angle = (2 * Math.PI * i) / Math.max(shown.length, 1) - Math.PI / 2
-
-            return {
-              ...member,
-              tag: group.tag,
-              x: p.x + Math.cos(angle) * ringRadius,
-              y: p.y + Math.sin(angle) * ringRadius,
-            }
-          })
-        }),
-      )
+      .data(dots)
       .join('g')
       .attr('transform', (d) => `translate(${d.x},${d.y})`)
       .style('cursor', 'pointer')
+      .attr('role', 'button')
+      .attr('tabindex', 0)
+      .attr('aria-label', d => `${d.name} — ${d.tag}`)
+      .on('keydown', (event, d) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onselect(d.id)
+        }
+      })
       .on('click', (_event, d) => onselect(d.id))
 
     orbit.append('circle').attr('r', 4.5).attr('fill', (d) => `hsl(${tierHue(d.tier)} 62% 52%)`)
 
     orbit.append('title').text((d) => `${d.name} — ${d.tag}`)
 
-    // Only the first few members are named; naming every dot would bury the bubbles.
-    orbit
+    // Fit names on either side of their dots without covering other names or tags.
+    // A dot always retains its full tooltip and remains focusable in a crowded group.
+    const labels = orbit
       .append('text')
-      .text((d) =>
-        d.name.length > MAX_NAME_CHARS ? `${d.name.slice(0, MAX_NAME_CHARS - 1)}…` : d.name,
-      )
-      .attr('text-anchor', (d) => (Math.cos(Math.atan2(d.y - height / 2, d.x - width / 2)) > 0 ? 'start' : 'end'))
-      .attr('dx', (d) => (Math.cos(Math.atan2(d.y - height / 2, d.x - width / 2)) > 0 ? 7 : -7))
-      .attr('dy', 3.5)
-      .attr('font-size', 10)
-      .attr('fill', 'rgba(60, 72, 94, 0.85)')
-      .attr('pointer-events', 'none')
+      .text(d => d.name.length > MAX_NAME_CHARS ? d.name.slice(0, MAX_NAME_CHARS - 1) + '…' : d.name)
+      .attr('dy', 4)
+      .attr('font-size', 11)
+      .attr('fill', 'var(--secondary)')
+
+    const widths = labels.nodes().map(label => label.getComputedTextLength())
+    const occupied = dots.map(d => ({ left: d.x - 5, right: d.x + 5, y: d.y }))
+    labels.each(function (d, i) {
+      for (const right of [d.right, !d.right]) {
+        const left = right ? d.x + 8 : d.x - widths[i] - 8
+        const end = left + widths[i]
+        if (left < 4 || end > width - 4) continue
+        if (occupied.some(r => Math.abs(r.y - d.y) < 16 && r.left < end + 2 && r.right > left - 2)) continue
+        if (placed.some(p => {
+          const dx = Math.max(left - p.x, p.x - end, 0)
+          const dy = Math.max(Math.abs(p.y - d.y) - 7, 0)
+          return Math.hypot(dx, dy) < p.radius + 2
+        })) continue
+        occupied.push({ left, right: end, y: d.y })
+        this.setAttribute('x', String(left - d.x))
+        return
+      }
+      this.remove()
+    })
   }
 
   async function load() {
@@ -320,7 +323,7 @@
     error = null
 
     try {
-      const result = await api.tagGraph()
+      const result = await api.tagGraph(reachable)
       groups = result.groups
       taggedPeople = result.taggedPeople
       tagCount = result.tagCount
@@ -352,19 +355,29 @@
   <p class="muted">Loading tags…</p>
 {:else if groups.length === 0}
   <div class="graph-empty">
-    <p>No tags recorded yet.</p>
+    <Icon name="tag" size={32} />
+    <h2>No tags recorded yet.</h2>
     <p class="muted">Open a contact and add a tag to start grouping them.</p>
   </div>
 {:else}
-  <p class="graph-summary">
-    {tagCount} tags · {taggedPeople} people tagged · bubble size is how many people carry the
-    tag · click a bubble or a name to open a contact
-  </p>
+  <div class="graph-summary">
+    <span><strong>{tagCount}</strong> tags · <strong>{taggedPeople}</strong> people tagged</span>
+    <span>Larger circles have more people. Select a circle or a name to open a contact.</span>
+  </div>
 
-  <svg
-    class="graph-svg"
-    bind:this={svgElement}
-    role="img"
-    aria-label="Tag landscape: {tagCount} tags across {taggedPeople} people, sized by how many carry each"
-  ></svg>
+  <div class="tag-canvas" style:--rows={Math.ceil(groups.length / 6)} style:--count={groups.length}>
+    <svg
+      class="graph-svg"
+      bind:this={svgElement}
+      role="group"
+      aria-label="Tag landscape: {tagCount} tags across {taggedPeople} people, sized by how many carry each"
+    ></svg>
+  </div>
 {/if}
+
+<style>
+  .tag-canvas { overflow: auto; max-height: max(480px, calc(100svh - 280px)); border-radius: var(--radius); }
+  svg { min-height: calc(var(--rows) * 155px); }
+  @media(max-width: 920px) { svg { min-height: calc(var(--count) * 50px); } }
+  @media(max-width: 540px) { svg { min-height: calc(var(--count) * 105px); } }
+</style>

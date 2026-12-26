@@ -1,63 +1,66 @@
 ---
 id: 0007
 title: Distribution — single-file publish, Docker, desktop shell
-status: pending
+status: in-progress
 priority: medium
 labels: [packaging, distribution, desktop]
 dependencies: [0001]
 created: 2026-10-19
 ---
 
-## Context
+## Implemented and tested
 
-DESIGN.md §9. Three targets: local dev, Docker (`docker run`), and a desktop app.
+- [x] Self-contained .NET API sidecar with a Tauri 2 desktop shell. Native AOT remains deferred.
+- [x] [Windows portable build](../desktop/build-windows.ps1) with both local and HTTPS
+      workspace choices. WebView2 prerequisite documented in the README.
+- [x] Windows ARM64 local startup check through the real webview with `--check-local`.
+      The release launcher was approximately 3 MB and its .NET sidecar 116 MB.
+      One empty-workspace check took 1.4 seconds including teardown. This is a smoke test,
+      not a cold-start benchmark.
+- [x] [Dockerfile](../Dockerfile) with a non-root runtime and persistent workspace.
+      [Ansible, Infisical and Caddy instructions](../deploy/README.md) for AlmaLinux 10.
+- [x] [Container tests](../tests/hosted.mjs) for authentication, isolation, restart
+      persistence and cross-container lock contention on a Docker-managed volume.
+- [x] [Headless HTTPS test](../web/tests/browser.mjs) with Caddy, login, contact edits,
+      notes, navigation and logout.
+- [x] [Family community](../deploy/community.md) with [Docker isolation checks](../tests/community-hosted.mjs)
+      and [headless signup tests](../web/tests/community.mjs) using simulated WhatsApp and Facebook.
 
-**Decisions already taken** (see `docs/architecture-precedents.md` §5-6):
+- [x] [Hub](../deploy/hub.md) creation, session isolation, OTP quotas, CSV upload
+      and PostgreSQL recovery in [the hub integration test](../web/tests/hub.mjs).
+- [x] Android debug APK and [bundled offline UI checks](../web/tests/mobile.mjs).
 
-- **Self-contained single-file**, reversing the original "require the .NET runtime" plan.
-  ~80-110 MB, but no install step and no ARM64-vs-x64 runtime confusion. The cost: no
-  roll-forward to .NET security patches, so we must ship patch releases.
-- **Photino.NET** for the desktop shell, which hosts Kestrel in the same process and thus
-  removes the API-sidecar-lifecycle problem class entirely.
-- **Native AOT deferred** to a separate headless profile.
+## Before a public release
 
-**What the desktop shell is not:** it is a webview that talks to the API over loopback HTTP
-(or a socket). It does **not** reference `Core`, and it does **not** invoke the CLI as a
-subprocess. See DESIGN.md §2.1. Getting this wrong — shelling out to `sg` and parsing its
-output — is the Option C failure mode ADR 0001 rejects.
+- [ ] Test a real custom domain, certificate issuance, alias removal and loss of DNS
+      ownership. Add ongoing ownership validation, tenant storage limits, monitoring,
+      abuse response, data export and account deletion before opening registration.
+- [ ] Test a complete PostgreSQL restore including point-in-time recovery, interrupted
+      writes, production-scale imports, latency, failover and backup alerting.
+- [ ] Test the Android APK on devices, including external storage and recovery after
+      an interrupted save. Prepare a signed AAB, release key management and Play internal testing.
+- [ ] Generate the [iOS project](../mobile/README.md) on macOS. Build and test on
+      physical iPhones, finish Files integration, signing, icons and TestFlight.
+- [ ] Complete mobile privacy, account and content review, accessibility testing,
+      screenshots, support information and store listings.
 
-What remains is execution: produce the builds and verify the numbers on this codebase.
-
-## Acceptance criteria
-
-- [x] Decision recorded on framework-dependent vs self-contained vs AOT.
-- [ ] **Actual measured** binary sizes and cold-start times for this app (published
-      benchmarks are not measurements — we need our own numbers).
-- [ ] Verified whether trimming/AOT breaks minimal APIs, EF Core (if used), or
-      `System.Text.Json` in this codebase specifically.
-- [ ] `dotnet publish` produces a single-file CLI binary.
-- [ ] Dockerfile runs the API with `data/` as a mounted volume.
-- [ ] **Locking verified across the container boundary** — file locks behave differently
-      through a bind mount and this interacts directly with 0002.
-- [x] Desktop shell chosen and justified (Photino.NET; in-process host, no API sidecar).
-- [ ] Photino.NET shell actually builds and launches the API in-process.
-- [ ] The shell makes **no reference to `Core`** and never spawns `sg`; a test asserts this.
-- [ ] Documented runtime prerequisite, stated plainly in the README.
-
-## Notes
-
-**Wording: "sidecar" always means the API server process, never the CLI.**
-
-**If Tauri is ever revisited** (e.g. we want its updater/plugin ecosystem), these are the
-known traps from the research: API sidecars are copied next to the main exe with the
-`-<target-triple>` suffix stripped; resolution is relative to `current_exe()`, not the
-config file; **killing sidecars on exit is not automatic** (the classic orphaned-backend
-bug); and every executable in a macOS `Contents/MacOS/` must be signed and notarized —
-test notarization early, not the week before release.
-
-The Docker + locking interaction is the subtle one. Verify it early; discovering a
-locking bug only in the container path is expensive. Note also that flock is unreliable on
-network filesystems, which includes some Docker volume drivers on macOS/Windows.
-
-Linux WebKitGTK (`libwebkit2gtk-4.1`) is a real package dependency and the main Linux
-packaging risk for Photino. Budget time for it.
+- [ ] Verify OTP delivery and Facebook Login with real accounts on the family hostname.
+      Exercise account recovery, lost phone and administrator replacement procedures,
+      and review privacy, abuse limits and provider costs before inviting the wider family.
+- [ ] Test an actual AlmaLinux 10 deployment with Infisical, SELinux enforcing, the
+      production bind mount, DNS, TLS, key rotation, upgrade and backup restoration.
+      Verify locking between the host CLI and the container on the target filesystem.
+- [ ] Exercise the Windows desktop against a trusted HTTPS deployment, including invalid
+      credentials, expired sessions, server outages and reconnecting. Test interruption
+      during startup and abrupt termination for orphaned sidecars.
+- [ ] Build, sign and test Windows ARM64/x64 installers with a WebView2 bootstrapper.
+      Verify Linux WebKitGTK packaging and macOS signing and notarization for both binaries.
+- [ ] Publish versioned multi-architecture Docker images, portable archives and checksums
+      through CI. Include source, licensing information and third-party notices. Plan
+      runtime patch rebuilds for both Docker and self-contained binaries.
+- [ ] Produce and smoke-test a single-file CLI for each supported target. Measure
+      cold-start time and size on clean machines. Evaluate trimming and AOT separately.
+- [ ] Add an automated guard against the shell referencing Core or spawning the CLI.
+      Review each hosting mode's threat model before broad public exposure. The personal
+      server assumes one trusted owner. The family server separates applicants, approved
+      members and the founder.

@@ -1,0 +1,35 @@
+{
+  "name": "Family community",
+  "author": "Alex Sample",
+  "founderId": "founder",
+  "publicOrigin": "https://family.example.com",
+  "defaultPage": "tree",
+  "memberFeatures": {
+    "tree": true,
+    "contactDetails": true,
+    "profile": true,
+    "referrals": true,
+    "accountSecurity": true
+  },
+  "people": [
+    {
+      "id": "founder",
+      "profile": {
+        "name": "Alex Sample"
+      }
+    },
+    {
+      "id": "parent",
+      "profile": {
+        "name": "Robin Sample"
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "parent",
+      "to": "founder",
+      "kind": "parent"
+    }
+  ]
+}

@@ -122,7 +122,6 @@ switch (mode)
         while (DateTime.UtcNow < deadline)
         {
             var read = AtomicFile.ReadAllTextOrNull(path);
-            reads++;
 
             if (!read.IsOk)
             {
@@ -137,6 +136,7 @@ switch (mode)
             }
 
             // A valid value is exactly "<prefix>-<digits>". Anything else is a torn read.
+            reads++;
             if (!text.StartsWith(expectedPrefix, StringComparison.Ordinal)
                 || !int.TryParse(text.AsSpan(expectedPrefix.Length + 1), out _))
             {

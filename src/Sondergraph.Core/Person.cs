@@ -396,6 +396,9 @@ public sealed record Person
     /// </remarks>
     public IReadOnlyList<string> FriendsWith { get; init; } = [];
 
+    /// <summary>Explicit parent ids. Children are derived from these links.</summary>
+    public IReadOnlyList<string> Parents { get; init; } = [];
+
     /// <summary>
     /// The person's gender, or null when not recorded.
     /// </summary>

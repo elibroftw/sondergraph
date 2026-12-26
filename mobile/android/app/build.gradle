@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' version '9.4.1' }
+
+android {
+    namespace 'com.lenerva.sondergraph'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    defaultConfig {
+        applicationId 'com.lenerva.sondergraph'
+        minSdk 28
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+    sourceSets.main.assets.srcDir '../../../src/Sondergraph.Api/wwwroot'
+}
+def icon = tasks.register('prepareIcon', Copy) {
+    from '../../../desktop/src-tauri/icons/256x256.png'
+    into layout.buildDirectory.dir('generated/res/branding/drawable-xxxhdpi')
+    rename { 'sondergraph.png' }
+}
+android.sourceSets.main.res.srcDir 'build/generated/res/branding'
+tasks.named('preBuild').configure { dependsOn icon }

@@ -1,22 +1,86 @@
 # sondergraph desktop shell
 
-A Tauri 2 window that launches the sondergraph backend and displays the web UI.
+## Using the app
 
-## What it is, and what it is not
+The embedded launcher offers two choices.
 
-The shell is deliberately thin. It does four things:
+- **Connect to server** opens the HTTPS origin of your [self-hosted instance](../deploy/README.md).
+  Enter the domain and optional port, for example `https://contacts.example.com`.
+  The default is `sondergraph.lenerva.com`. You can also paste an HTTPS link ending in
+  `/community/<slug>/` or `/workspace/<slug>/`. The [hub](../deploy/hub.md) uses WhatsApp
+  verification. The Vasaikers shortcut opens `https://vasaikers.com/`.
+  From a local workspace choose **My workspaces** to save family network addresses.
+  The top-left arrow on a linked site returns to the original local workspace.
+  Check the origin in the window title before entering your API key on the server's sign-in page.
+  The launcher remembers the address only. The server issues a session cookie. Use **Sign out**
+  to clear it. No local API starts, and edits go directly to the server. There is no offline
+  copy, automatic upload, sync or local fallback.
+- **Choose local folder…** opens the system folder picker. Select a workspace or its
+  `data` directory, or choose an empty folder to initialize a new workspace. Cancel to
+  stay in setup. A nonempty folder outside a workspace is left alone. Set
+  `SONDERGRAPH_WORKSPACE` to suggest a starting directory.
 
-1. Start the backend (`Sondergraph.Api`) as a **sidecar** process.
-2. Read the port it chose from a handshake on stdout.
-3. Point a webview at that URL.
-4. Make sure the backend dies when the window closes.
+The upper-left arrow returns from Network, Party planner and Family community to Home.
+On Home, use **Back to setup** or press **Ctrl+Shift+O** (Cmd+Shift+O on macOS)
+to change modes. Returning to setup stops the local backend. To end a remote session, use **Sign out**
+before returning. Only the bundled launcher can invoke the workspace command.
 
-All application behaviour lives in the backend and the web UI. There is no logic here that
-the browser version lacks — the seam between shell and app is HTTP, the same seam a browser
-uses (ADR 0001, ADR 0002).
+The launcher remembers the most recent successful local selection in
+`last-workspace.txt` in the application's local data directory. **Reopen workspace**
+opens that folder after a restart. The × beside it forgets the path and keeps the
+workspace intact. A missing or moved workspace must be picked again.
 
-**The sidecar is the API server, never the CLI.** Shelling out to `sg` and parsing its
-console output is the failure mode ADR 0001 explicitly rejects.
+## Live desktop development
+
+After the initial portable build has staged the Tauri sidecar and assets, run this
+from the repository root on Windows with PowerShell 7.4+, the .NET SDK, Node, Rust
+and the web dependencies installed.
+
+```powershell
+./desktop/dev.ps1
+```
+
+The script reuses a running development window. On startup it opens your last local
+workspace if available. Pass `-Setup` to start at the folder picker and server choices.
+Keep the window open while editing. Read the terminal log with
+`Get-Content desktop/dist/live-latest/desktop.log -Tail 20 -Wait`.
+
+Vite serves the UI on loopback starting at port 15191 and hot
+reloads Svelte and CSS changes. The API restarts on C# changes under `dotnet watch`.
+Requests can briefly fail during a restart.
+Back to setup closes both processes. Rebuild the shell for Rust or launcher changes.
+Remote mode always displays the deployed server's UI. The live executable depends
+on this source checkout and is only for development.
+
+## Windows portable build
+
+Install PowerShell 7.4+, the .NET 10 SDK (see `global.json`), Node 24, Rust stable MSVC
+and the Visual Studio C++ build tools for your Rust host architecture. Run from the repo root.
+
+```powershell
+./desktop/build-windows.ps1
+```
+
+Launch `desktop/dist/sondergraph-win-arm64/sondergraph-desktop.exe` on a Windows ARM64
+build, or use `sondergraph-win-x64` on an x64 build. Keep the EXEs, `wwwroot` and
+`LICENSE` together. End users need WebView2 and the .NET runtime is included.
+Use `-PackageSuffix update` to build alongside an older, running version.
+
+To smoke-test a package without interacting with the Windows desktop, run the hidden
+startup check from PowerShell. It substitutes a test directory for the interactive
+picker, starts the sidecar, waits for the Svelte workspace control and returns to setup.
+Check stderr and the exit code.
+
+```powershell
+$previous = $env:SONDERGRAPH_WORKSPACE
+try {
+    $env:SONDERGRAPH_WORKSPACE = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
+    & ./desktop/dist/sondergraph-win-arm64/sondergraph-desktop.exe --check-local 2>&1 | Out-Host
+    $LASTEXITCODE
+} finally {
+    $env:SONDERGRAPH_WORKSPACE = $previous
+}
+```
 
 ## Why a sidecar rather than in-process hosting
 
@@ -31,25 +95,27 @@ the cost.
 desktop/
 ├── flake.nix                  # build environment (WebKitGTK 4.1 without sudo)
 ├── build-sidecar.sh           # publishes the backend into binaries/ with the triple suffix
-├── binaries/                  # generated; gitignored
-│   └── sondergraph-server-<target-triple>   (~116 MB)
+├── build-windows.ps1          # builds a native Windows portable package
+├── dist/                      # generated Windows packages
 └── src-tauri/
     ├── Cargo.toml
     ├── tauri.conf.json        # declares externalBin and bundle metadata
     ├── capabilities/          # permissions granted to the window
-    ├── placeholder-dist/      # shown only if the window loads before the server is ready
+    ├── binaries/              # generated sidecar and web assets
+    ├── launcher/              # embedded workspace choice
     └── src/main.rs            # the supervisor
 ```
 
-## Building
+## Building on Linux and macOS
 
 ### 1. Publish the backend
 
 Tauri's `externalBin` requires the binary to be named with the target triple appended:
 
 ```bash
-./build-sidecar.sh                    # infers the host triple
-./build-sidecar.sh win-x64            # or name a RID explicitly
+npm --prefix web ci
+npm --prefix web run build
+bash desktop/build-sidecar.sh         # infers the host triple
 ```
 
 The bundler strips the `-<triple>` suffix when it copies the file next to the app executable,
@@ -86,7 +152,7 @@ sudo dnf install webkit2gtk4.1-devel libsoup3-devel
 
 **Development uses a fixed URL: `http://127.0.0.1:15190/`.**
 
-A debug build passes `--port 15190` and `--web-root <repo>/src/Sondergraph.Api/wwwroot` to the
+For local workspaces a debug build passes `--port 15190` and `--web-root <repo>/src/Sondergraph.Api/wwwroot` to the
 sidecar, then opens the window on that fixed address. Two consequences worth knowing:
 
 - The backend serves the UI **straight from the repository's build output**, so no copy of
@@ -146,9 +212,8 @@ explicitly:
 
 ### Failure is visible
 
-Every failure path renders a page in the window naming the problem, the likely cause, and
-the command that fixes it. A launcher that shows an empty window and no explanation is the
-worst possible outcome, so there is no silent path.
+The launcher displays sidecar startup and address validation errors. Network and TLS
+failures are handled by the platform webview. Reopen the launcher to correct a URL.
 
 ## Cross-platform notes
 

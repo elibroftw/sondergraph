@@ -62,6 +62,9 @@ public sealed record ObservedAccount : ParsedRecord
     /// <summary>Group labels the source attached, e.g. Google Contacts categories.</summary>
     public IReadOnlyList<string> Groups { get; init; } = [];
 
+    /// <summary>Localities explicitly listed on the contact.</summary>
+    public IReadOnlyList<Core.ContactLocation> Locations { get; init; } = [];
+
     /// <summary>
     /// Path to a media file on disk, relative to the dump root.
     /// </summary>

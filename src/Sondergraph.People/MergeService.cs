@@ -255,7 +255,9 @@ public sealed class MergeService
                 survivor.Aliases,
                 absorbed.Aliases.Count > 0 ? absorbed.Aliases : [absorbed.Name]),
 
+            FamilyProfiles = survivor.FamilyProfiles.Union(absorbed.FamilyProfiles, StringComparer.Ordinal).ToList(),
             Phones = UnionBy(survivor.Phones, absorbed.Phones, Person.DigitsOnly),
+            RemovedPhones = survivor.RemovedPhones.Union(absorbed.RemovedPhones, StringComparer.Ordinal).ToList(),
             Emails = Union(survivor.Emails, absorbed.Emails),
             Tags = Union(survivor.Tags, absorbed.Tags)
                 .Order(StringComparer.OrdinalIgnoreCase)
@@ -266,6 +268,10 @@ public sealed class MergeService
 
             Locations = UnionLocations(survivor.Locations, absorbed.Locations),
             Parents = Union(survivor.Parents, absorbed.Parents)
+                .Where(id => id != survivor.Id && id != absorbed.Id).ToList(),
+            MaternalCousins = Union(survivor.MaternalCousins, absorbed.MaternalCousins)
+                .Where(id => id != survivor.Id && id != absorbed.Id).ToList(),
+            PaternalCousins = Union(survivor.PaternalCousins, absorbed.PaternalCousins)
                 .Where(id => id != survivor.Id && id != absorbed.Id).ToList(),
 
             Accounts = UnionAccounts(survivor.Accounts, absorbed.Accounts),

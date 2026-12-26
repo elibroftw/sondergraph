@@ -7,14 +7,26 @@ person. **Ancestors** follows parents and adoptive parents. Red solid lines show
 connections. Teal dashed lines show other relationships. **Everyone** restores the
 whole tree. **Fit tree** shows the overview and **Find me** returns to your card.
 
+Card subtitles describe each person relative to the signed-in member. Selecting
+your mother's sister shows **Mother's Sister**. Her children appear as **Daughter**,
+**Son** or **Child** in her connections. Select a child to see **Cousin (Mother's
+side)** on their profile. The tree can follow a sibling link or a shared parent.
+Record gender in each profile to show these labels to members. An administrator's
+matching private contact can supply a missing gender for that administrator's view.
+Unknown genders use neutral terms, and a cousin link specifies the side for only
+one end of the relationship.
+
 **Add to contacts** copies a name and optionally a shared WhatsApp number on request.
-It checks for a matching name or number first. A hosted member can download a single
-vCard with **Save contact**. Neither action creates ongoing synchronization.
+An existing private contact gets **Go to contact**. Matching uses the linked contact,
+shared number or a case-insensitive name. A hosted member can download another
+person’s vCard with **Save contact**. Your own profile has no copy action.
 
 To add someone from your own contacts, select **Manage → From contacts** or open
 their private contact and choose **Add to family**. Choose their relationship and
-the other person in the tree. The default shares their name and relationship.
-Select a WhatsApp number only with permission. The new profile has no login until
+the other person in the tree. Review the optional gender imported from the contact
+or its vCard. The sibling option reads **Sister** or **Brother** when recorded,
+and **Sibling** when unspecified. Select a WhatsApp number only with permission.
+The new profile has no login until
 the person claims it through the invitation and approval process.
 
 If this server's private workspace is empty, choose a vCard file in **From contacts**
@@ -49,7 +61,10 @@ separate. No existing contacts are uploaded or synchronized automatically.
   private unless the member also enters them in the shared profile.
 - Each link has `from`, `to` and `kind`. For `parent` and `adoptive` the parent is
   `from` and child is `to`. Other choices are `sibling`, `blood`, `partner`,
-  `marriage` and `community`. The server rejects cycles in parent relationships.
+  `marriage`, `community`, `maternal-cousin` and `paternal-cousin`. For a cousin,
+  `from` is the cousin on the mother's or father's side of `to`. The reverse side
+  can be recorded independently. Neither creates an ancestor. The server rejects
+  cycles in parent relationships.
 
 The first write creates `data/community.json`. Later changes to the config title,
 author and origin take effect on restart. Edit people and connections in the app
@@ -60,6 +75,37 @@ For a local workspace place your config in `data/community.config.json` before
 creating a tree. Debug builds also look for `deploy/community.local.json` at build
 time as a fallback. A private workspace and a hosted family site are independent
 copies. **Never copy private workspace data or the live account file into the seed file.**
+
+### Configure villages and neighbourhoods
+
+Add a top-level `subregions` object to the community configuration. Each city maps
+to a list of suggested names. The city and village fields also accept free text.
+Names are suggestions, so updating the lists leaves existing profiles alone.
+
+```json
+{
+  "subregions": {
+    "Vasai": ["Chulne", "Manickpur", "Guru Nanak Nagar"]
+  }
+}
+```
+
+Copy the relevant city entries from [Vasai](regions/vasai.json) or
+[Burlington, Ontario](regions/burlington.json) into the same object. These
+presets use local names and spellings drawn from the
+[Vasai West directory](https://vasai.com/faq/vasai-west-pin-code),
+[Guru Nanak Nagar locality listing](https://housing.com/guru-nanak-nagar-navghar-manikpur-vasai-mumbai-overview-P5x9xed9o3p2jenah),
+[Burlington's Integrated Mobility Plan](https://www.burlington.ca/media/cven3wl2/burlington-integrated-mobility-plan.pdf#page=80)
+and [Burlington Hydro service map](https://www.rds.oeb.ca/CMWebDrawer/Record/895497/File/document#page=72).
+A profile stores the city in `place` and its village or neighbourhood in `subregion`.
+
+Under **History**, choose **Add city history**, enter the city and story,
+then **Publish history**. Each page supports 6,000 characters of plain text with
+paragraph breaks. Approved members with tree access can read published pages.
+**Edit history** updates a page or removes it after confirmation. An optional
+`history` object in the initial seed maps city names to stories. Once the tree
+exists, the saved pages take precedence. Downloading a seed includes both the
+current stories and the subregion list.
 
 ### Choose the landing page and member access
 
@@ -81,8 +127,9 @@ The site root opens the family tree with the following configuration.
 ```
 
 Set individual flags to `false` to restrict approved members. Omitted flags default
-to `true` for compatibility with existing sites. Use JSON booleans. The administrator
-always retains every feature. Re-run the playbook after changing the configuration.
+to `true` for compatibility with existing sites. Use JSON booleans. Trusted advisors
+have all member features. The administrator retains all features, including private
+workspace access. Re-run the playbook after changing the configuration.
 It restarts the server, which signs everyone out and keeps saved profiles and contacts.
 
 | Field | What members can do when enabled |
@@ -99,13 +146,32 @@ appears when profile editing or account security is enabled. If no page is enabl
 members see an access notice and can sign out. For a read-only tree, leave `tree`
 enabled and turn off the other four flags.
 
+### Delegate community management
+
+The signed-in name appears in the top right. Administrators and trusted advisors
+also see their role. In **Manage → Membership**, select an approved member and
+choose **Make trusted advisor**. Use **Return to member** to revoke access.
+The server checks the current role on every request.
+
+- **Members** receive the configured features and can edit only their own profile.
+- **Trusted advisors** can approve and decline applications, add or edit relatives,
+  connect people, import a vCard from their own device and publish history.
+  They can remove a member or unclaimed profile they created less than 24 hours
+  ago. Approval counts as creation for new profiles. Claiming or editing an
+  existing profile preserves its creator and original timestamp. Advisors cannot
+  remove the founder, themselves, other advisors or profiles without a creator.
+- **Administrators** alone can change roles, edit the founder profile, configure
+  domains, open the separate private workspace or remove older profiles. The
+  founder cannot be removed. Review any pending requests referencing a person
+  before removing them. Removal deletes their access, family profile, connections
+  and unused invitations. Separately saved contacts remain intact.
+
 ### Administrator workspace
 
 Sign in as the founder and choose **Private workspace** for contacts, notes, imports,
 link review, Network, maps and Party planner. The arrow returns to the community.
-**Manage** and **Review** are also restricted to the administrator. The server checks
-the active admin session for every private API request, including uploads. Anonymous,
-pending and ordinary member requests to those routes receive HTTP 404.
+The server checks the active administrator session for every private API request,
+including uploads. Other roles and visitors receive HTTP 404 on these routes.
 
 The mounted volume keeps family accounts and relationships in
 `/workspace/data/community.json` and independent private records under

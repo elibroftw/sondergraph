@@ -10,7 +10,7 @@ The embedded launcher offers two choices.
   `/community/<slug>/` or `/workspace/<slug>/`. The [hub](../deploy/hub.md) uses WhatsApp
   verification. The Vasaikers shortcut opens `https://vasaikers.com/`.
   From a local workspace choose **My workspaces** to save family network addresses.
-  The top-left arrow on a linked site returns to the original local workspace.
+  **Exit workspace** at the top right of a linked site returns to the original local workspace.
   Check the origin in the window title before entering your API key on the server's sign-in page.
   The launcher remembers the address only. The server issues a session cookie. Use **Sign out**
   to clear it. No local API starts, and edits go directly to the server. There is no offline
@@ -21,7 +21,8 @@ The embedded launcher offers two choices.
   `SONDERGRAPH_WORKSPACE` to suggest a starting directory.
 
 The upper-left arrow returns from Network, Party planner and Family community to Home.
-On Home, use **Back to setup** or press **Ctrl+Shift+O** (Cmd+Shift+O on macOS)
+On Home, use **Exit workspace** beside the dropdown at the top right
+or press **Ctrl+Shift+O** (Cmd+Shift+O on macOS)
 to change modes. Returning to setup stops the local backend. To end a remote session, use **Sign out**
 before returning. Only the bundled launcher can invoke the workspace command.
 
@@ -48,7 +49,7 @@ Keep the window open while editing. Read the terminal log with
 Vite serves the UI on loopback starting at port 15191 and hot
 reloads Svelte and CSS changes. The API restarts on C# changes under `dotnet watch`.
 Requests can briefly fail during a restart.
-Back to setup closes both processes. Rebuild the shell for Rust or launcher changes.
+Returning to setup closes both processes. Rebuild the shell for Rust or launcher changes.
 Remote mode always displays the deployed server's UI. The live executable depends
 on this source checkout and is only for development.
 

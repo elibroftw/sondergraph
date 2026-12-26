@@ -346,7 +346,13 @@
     <h3>Phone</h3>
     <ul class="plain">
       {#each phones as phone (phone)}
-        <li><a href="tel:{phone.replace(/[^+\d]/g, '')}">{phone}</a></li>
+        <li>
+          <a href="tel:{phone.replace(/[^+\d]/g, '')}">{phone}</a>
+          <button class="account-remove" disabled={busy} title="Remove number" aria-label={'Remove phone ' + phone}
+            onclick={() => {
+              if (confirm('Remove ' + phone + ' from this contact?')) run(() => api.removePhone(personId, phone))
+            }}>×</button>
+        </li>
       {/each}
     </ul>
   </section>

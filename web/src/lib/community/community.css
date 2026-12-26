@@ -35,6 +35,10 @@
 .family-row:last-child { border-bottom: none; }
 .family-account { font-size: 13px; font-weight: 700; }
 .family-account button { margin-left: 8px; }
+.page-head .family-account { margin-left: auto; max-width:100%; justify-content:flex-end; }
+.family-account .identity { max-width:min(32ch, 50vw); line-height:1.4; }
+.family-account .identity small { color:var(--family-ink); font-weight:650; }
+.community .family-pair datalist { display:none; }
 .community .private-workspace { margin-left: auto; color: var(--family-ink); }
 .community a { color: var(--family-ink); }
 .community .facebook { border: 1px solid var(--border); border-radius: 8px; padding: 9px 14px; text-decoration: none; }

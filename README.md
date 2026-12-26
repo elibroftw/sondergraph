@@ -43,7 +43,8 @@ choose **My workspaces** to save your family site and reopen it from Home.
 Existing local files stay on this device and are never uploaded automatically.
 For offline use, click **Choose local folder…**. Pick an existing workspace or an empty
 folder to start a new one. Use the top-left arrow to return from Network, Party planner
-or Family community to Home. On Home, **Back to setup** (Ctrl+Shift+O) switches modes.
+or Family community to Home. Choose **Exit workspace** beside the workspace dropdown
+at the top right of Home or press Ctrl+Shift+O to return to setup.
 The desktop launcher offers **Reopen workspace** for the last folder you opened.
 Local mode is unauthenticated
 and binds to loopback. Never expose that listener through a reverse proxy.
@@ -84,7 +85,14 @@ original files for full ingestion with `sg ingest parse` and other analysis.
 Refresh is additive. A matching phone number or email can bring in more contact details,
 groups and localities. Existing names, notes, friendships and family links survive.
 Changing every identifier can produce a second person. Review possible links after
-refreshing. Remove obsolete details and contacts explicitly. There is no AI step.
+refreshing. To remove a phone number, open a contact and use **×** beside that
+number. Confirm the removal. The contact keeps its other numbers and drops out
+of **Reachable** when you remove the last one. The workspace keeps a fingerprint
+of removed numbers so a refresh of the same vCard can skip them. The export
+and separately shared community details stay unchanged.
+
+Contact and family views capitalize names for display, including all-uppercase
+imports, while preserving mixed-case spellings and the original source files.
 
 ## Network views
 
@@ -93,7 +101,10 @@ refreshing. Remove obsolete details and contacts explicitly. There is no AI step
 - **Family tree** and **Map** use all matches from the main search and filters.
   Use **Choose contacts** for a custom selection shared between those two tabs.
   Family trees use explicit parent and child links. These are stored in the child's
-  `person.md` under `parents`. A family tier by itself supplies no ancestry.
+  `person.md` under `parents`. Choose **Mother's side cousin** or **Father's side
+  cousin** under **Link type** to record a cousin without intermediate generations.
+  The side belongs to the person under **Related to**. A family tier by itself
+  supplies no ancestry.
 - **Map** reads locations and `data/gazetteer.json`. To place an unknown location,
   choose it, click **Place on map**, click the map or enter coordinates, then **Save pin**.
   Coordinates are shared across the workspace. The map works offline and uses

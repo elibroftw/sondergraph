@@ -314,6 +314,9 @@ public sealed record Person
     /// <summary>Alternative names this person is known by.</summary>
     public IReadOnlyList<string> Aliases { get; init; } = [];
 
+    /// <summary>Stable profile ids of relatives explicitly saved from this workspace's community.</summary>
+    public IReadOnlyList<string> FamilyProfiles { get; init; } = [];
+
     /// <summary>How close this contact is.</summary>
     public ContactTier Tier { get; init; } = ContactTier.Unknown;
 
@@ -398,6 +401,12 @@ public sealed record Person
 
     /// <summary>Explicit parent ids. Children are derived from these links.</summary>
     public IReadOnlyList<string> Parents { get; init; } = [];
+
+    /// <summary>Cousins on this person's mother's side, independent of recorded parents.</summary>
+    public IReadOnlyList<string> MaternalCousins { get; init; } = [];
+
+    /// <summary>Cousins on this person's father's side, independent of recorded parents.</summary>
+    public IReadOnlyList<string> PaternalCousins { get; init; } = [];
 
     /// <summary>
     /// The person's gender, or null when not recorded.
@@ -531,6 +540,12 @@ public sealed record Person
 
     /// <summary>Phone numbers, in original form.</summary>
     public IReadOnlyList<string> Phones { get; init; } = [];
+
+    /// <summary>Fingerprints of numbers removed here, so refreshing an old export does not restore them.</summary>
+    public IReadOnlyList<string> RemovedPhones { get; init; } = [];
+
+    public static string PhoneFingerprint(string number) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(DigitsOnly(number))));
 
     /// <summary>Email addresses.</summary>
     public IReadOnlyList<string> Emails { get; init; } = [];

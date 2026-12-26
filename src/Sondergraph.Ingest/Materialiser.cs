@@ -122,6 +122,8 @@ public sealed class Materialiser
         var index = BuildIndex(loaded.ValueOrThrow());
 
         var byId = loaded.ValueOrThrow().ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var removed = byId.Values.Where(p => p.RemovedPhones.Count > 0)
+            .ToLookup(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         // Distinct id sets, not event counters. A single person is frequently matched by
         // several records in one run - the same contact appears in both "All Contacts" and
@@ -167,6 +169,16 @@ public sealed class Materialiser
                 continue;
             }
             var existingId = matches.FirstOrDefault();
+            // Even a last phone may have been removed. Match its old card only when
+            // the name agrees and there is no stronger live match.
+            if (existingId is null && account.Platform == "vcard" && account.Phones.Count > 0)
+            {
+                var name = account.DisplayName ?? account.Handle;
+                var previous = removed[name].Where(p => account.Phones.Any(n =>
+                    p.RemovedPhones.Contains(Person.PhoneFingerprint(n), StringComparer.Ordinal)))
+                    .Take(2).ToList();
+                if (previous.Count == 1) existingId = previous[0].Id;
+            }
 
             // A record whose identifier was previously absorbed into another person must
             // not resurrect the duplicate. Without this check, every ingest run recreates
@@ -430,6 +442,7 @@ public sealed class Materialiser
             Name = name,
             Aliases = account.Aliases.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             Phones = account.Phones.Distinct(StringComparer.Ordinal).ToList(),
+            Gender = account.Extra.GetValueOrDefault("gender"),
             Emails = account.Emails.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             Tags = account.Groups.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             Locations = account.Locations,
@@ -473,7 +486,8 @@ public sealed class Materialiser
 
         foreach (var phone in account.Phones)
         {
-            if (!phones.Any(p => Person.DigitsOnly(p) == Person.DigitsOnly(phone)))
+            if (!phones.Any(p => Person.DigitsOnly(p) == Person.DigitsOnly(phone))
+                && (person.RemovedPhones.Count == 0 || !person.RemovedPhones.Contains(Person.PhoneFingerprint(phone), StringComparer.Ordinal)))
             {
                 phones.Add(phone);
             }
@@ -530,7 +544,9 @@ public sealed class Materialiser
                 locations.Add(location);
             }
         }
-        if (phones.Count == person.Phones.Count && emails.Count == person.Emails.Count
+        var recorded = account.Extra.GetValueOrDefault("gender");
+        var useRecorded = recorded != null && (person.Gender == null || person.GenderWasInferred);
+        if (!useRecorded && phones.Count == person.Phones.Count && emails.Count == person.Emails.Count
             && accounts.Count == person.Accounts.Count && sources.Count == person.Sources.Count
             && tags.Count == person.Tags.Count && name == person.Name && locations.Count == person.Locations.Count)
         {
@@ -545,6 +561,8 @@ public sealed class Materialiser
             Tags = tags,
             Locations = locations,
             Phones = phones,
+            Gender = useRecorded ? recorded : person.Gender,
+            GenderSource = useRecorded ? null : person.GenderSource,
             Emails = emails,
             Accounts = accounts,
             Sources = sources,

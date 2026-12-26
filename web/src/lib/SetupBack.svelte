@@ -1,8 +1,8 @@
 <script lang="ts">
-  let { onhome, label = 'Back to home' }: { onhome?: () => void; label?: string } = $props()
+  let { onhome, label = 'Back to home' }: { onhome: () => void; label?: string } = $props()
 
   function shortcut(event: KeyboardEvent) {
-    if (onhome && 'sondergraphDesktop' in window && (event.ctrlKey || event.metaKey)
+    if ('sondergraphDesktop' in window && (event.ctrlKey || event.metaKey)
         && event.shiftKey && event.code === 'KeyO') {
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -13,18 +13,12 @@
 
 <svelte:window onkeydowncapture={shortcut} />
 
-{#snippet arrow()}
+<button class="setup-back" title={label} aria-label={label} onclick={onhome}>
   <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none"
     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M20 12H4m7-7-7 7 7 7" />
   </svg>
-{/snippet}
-
-{#if onhome}
-  <button class="setup-back" title={label} aria-label={label} onclick={onhome}>{@render arrow()}</button>
-{:else if 'sondergraphDesktop' in window}
-  <a href="/__sondergraph/back-to-setup" class="setup-back" title="Back to setup" aria-label="Back to setup">{@render arrow()}</a>
-{/if}
+</button>
 
 <style>
   .setup-back { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;

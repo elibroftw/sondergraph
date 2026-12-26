@@ -104,8 +104,11 @@ public sealed class PersonDeleter
                 : other.KnownThrough;
 
             var parents = other.Parents.Where(id => !string.Equals(id, person.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            var maternal = other.MaternalCousins.Where(id => !string.Equals(id, person.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            var paternal = other.PaternalCousins.Where(id => !string.Equals(id, person.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             if (mutuals.Count == other.FriendsWith.Count && introducer == other.KnownThrough
-                && parents.Count == other.Parents.Count)
+                && parents.Count == other.Parents.Count && maternal.Count == other.MaternalCousins.Count
+                && paternal.Count == other.PaternalCousins.Count)
             {
                 continue;
             }
@@ -124,6 +127,8 @@ public sealed class PersonDeleter
             {
                 FriendsWith = mutuals,
                 Parents = parents,
+                MaternalCousins = maternal,
+                PaternalCousins = paternal,
                 KnownThrough = introducer,
                 UpdatedAt = DateOnly.FromDateTime(DateTime.UtcNow),
             });

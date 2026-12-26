@@ -220,6 +220,7 @@ public static partial class SondergraphEndpoints
         // Signal number or username can only ever be added by hand.
         api.MapPost("/people/{id}/accounts", AddAccount);
         api.MapDelete("/people/{id}/accounts", RemoveAccount);
+        api.MapPatch("/people/{id}/phones", RemovePhone);
         api.MapGet("/connections", ListConnections);
 
         // Places in use, for the location filter. Derived from the people who have one, for
@@ -253,6 +254,7 @@ public static partial class SondergraphEndpoints
         api.MapDelete("/people/{id}", DeletePerson);
         api.MapGet("/graph", GetGraph);
         api.MapPatch("/graph/parent", SetParent);
+        api.MapPatch("/graph/cousin", SetCousin);
         api.MapPatch("/graph/place", SetCoordinates);
         api.MapGet("/graph/tags", GetTagGraph);
 
@@ -585,6 +587,16 @@ public static partial class SondergraphEndpoints
     }
 
     private sealed record GuestListRequest(string? Name, string? Notes, List<string>? Members, string? Date, string? Venue);
+
+    private sealed record RemovePhoneRequest(string? Remove);
+
+    private static IResult RemovePhone(WorkspaceProvider provider, string id, RemovePhoneRequest request)
+    {
+        var store = provider.Store();
+        if (!store.IsOk) return Problem(store.Code, store.Message, store.Hint);
+        var result = new PersonEditor(store.ValueOrThrow()).RemovePhone(id, request.Remove);
+        return result.IsOk ? Results.Ok(new { personId = id }) : Problem(result.Code, result.Message, result.Hint);
+    }
 
     private static IResult PatchGender(WorkspaceProvider provider, string id, GenderRequest request)
     {
@@ -1974,6 +1986,7 @@ public static partial class SondergraphEndpoints
         howWeMet = person.HowWeMet,
         howWeMetLabel = ConnectionKinds.Display(person.HowWeMet),
         gender = person.Gender,
+        genderInferred = person.GenderWasInferred,
         friendsWith = person.FriendsWith,
         needsFixing = person.NeedsFixing,
         notAContact = person.NotAContact,
@@ -2014,6 +2027,7 @@ public static partial class SondergraphEndpoints
         howWeMet = person.HowWeMet,
         howWeMetLabel = ConnectionKinds.Display(person.HowWeMet),
         gender = person.Gender,
+        genderInferred = person.GenderWasInferred,
         friendsWith = person.FriendsWith,
         listedBy = ListedBy(person, everyone),
 

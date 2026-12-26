@@ -46,11 +46,13 @@ public sealed class PersonCreator
     /// <param name="phones">Phone numbers, taken as typed.</param>
     /// <param name="emails">Email addresses.</param>
     /// <param name="accounts">Social accounts, already built.</param>
+    /// <param name="familyProfile">Optional source profile when copying from the family tree.</param>
     public Result<Person> Create(
         string? name,
         IReadOnlyList<string>? phones = null,
         IReadOnlyList<string>? emails = null,
-        IReadOnlyList<PlatformAccount>? accounts = null)
+        IReadOnlyList<PlatformAccount>? accounts = null,
+        string? familyProfile = null)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -77,6 +79,7 @@ public sealed class PersonCreator
         {
             Id = id,
             Name = trimmed,
+            FamilyProfiles = familyProfile is null ? [] : [familyProfile],
             Phones = phoneList,
             Emails = emailList,
             Accounts = accountList,

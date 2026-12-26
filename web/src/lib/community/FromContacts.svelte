@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '../api'
+  import { cousinDescription, isCousin } from '../cousins'
   import Avatar from '../Avatar.svelte'
-  import { community, relations, type FamilyContact, type Person } from './model'
+  import { community, relations, genderCode, relationshipLabel, type FamilyContact, type Person } from './model'
+  import { personName } from '../names'
 
-  let {people, initial, focus, ondone, oncancel}: {
-    people:Person[]; initial?:FamilyContact; focus:string
+  let {people, initial, focus, ondone, oncancel, privateAccess, contacts}: {
+    people:Person[]; initial?:FamilyContact; focus:string; privateAccess:boolean
+    contacts?:Record<string,{id:string}> | null
     ondone:(id:string)=>void; oncancel:()=>void
   } = $props()
   let query = $state('')
@@ -13,8 +16,10 @@
   let selected = $state<FamilyContact>()
   let fileContacts = $state<FamilyContact[]>()
   let name = $state(''), phone = $state(''), relation = $state(''), relativeId = $state('')
+  let gender = $state('')
   let error = $state(''), loading = $state(false), busy = $state(false)
-  const duplicate = $derived(people.find(p=>p.profile.name.trim().toLowerCase()===name.trim().toLowerCase()
+  const duplicate = $derived(people.find(p=>(selected?.id && contacts?.[p.id]?.id === selected.id)
+    || p.profile.name.trim().toLowerCase()===name.trim().toLowerCase()
     || (phone && p.profile.whatsApp === phone.replace(/[ ()-]/g,''))))
   const relative = $derived(people.find(p=>p.id===relativeId))
   onMount(()=>{
@@ -23,7 +28,7 @@
   })
 
   $effect(()=>{
-    if (selected) return
+    if (selected || (!privateAccess && !fileContacts)) return
     const term = query.trim(), source = fileContacts
     const controller = new AbortController()
     const {signal} = controller
@@ -34,7 +39,8 @@
         const matches = source ? source.filter(p=>p.name.toLowerCase().includes(term.toLowerCase()) ||
           p.phones.some(n=>n.includes(term))) :
           (await api.people(term,'all','all','all',false,signal)).people.filter(p=>p.kind==='person' && !p.notAContact)
-        if (!signal.aborted) results=matches.slice(0,40).map(({name,phones})=>({name,phones}))
+        if (!signal.aborted) results=matches.slice(0,40).map(({id,name,phones,gender,genderInferred})=>
+          ({id,name,phones,gender:genderInferred ? null : gender}))
       } catch { if (!signal.aborted) error='Could not search private contacts.' }
       finally { if (!signal.aborted) loading=false }
     },term ? 150 : 0)
@@ -44,7 +50,8 @@
   function choose(contact?:FamilyContact) {
     selected=contact
     name=contact?.name ?? ''
-    phone=error=''
+    gender=genderCode(contact?.gender)
+    phone=error=relation=''
   }
   // A separate desktop or phone address book can be searched locally without
   // uploading an entire vCard export to the family site.
@@ -60,7 +67,8 @@
         const field=(key:string)=>fields.filter(s=>s.split(/[;:]/)[0].toUpperCase().split('.').pop()===key)
           .map(line=>line.slice(line.indexOf(':')+1).trim().replace(/\\([\\,;])/g,'$1')).filter(Boolean)
         const label=field('FN')[0]
-        if (label) contacts.push({name:label,phones:field('TEL').map(n=>n.replace(/^tel:/i,''))})
+        if (label) contacts.push({name:personName(label),phones:field('TEL').map(n=>n.replace(/^tel:/i,'')),
+          gender:field('GENDER')[0]?.split(';')[0]})
       }
       if (!contacts.length) throw new Error('No named contacts in this file.')
       fileContacts=contacts
@@ -73,7 +81,8 @@
     busy=true
     error=''
     try {
-      const result=await community<{id:string}>('from-contact',{name,whatsApp:phone,relativeId,relation})
+      const result=await community<{id:string}>('from-contact',{name,whatsApp:phone,relativeId,relation,
+        contactId:selected.id,gender:gender || null})
       ondone(result.id)
     } catch(e) {error=e instanceof Error?e.message:'Could not add this relative.'}
     finally {busy=false}
@@ -89,7 +98,12 @@
         <strong>{selected.name}</strong>
         <button type="button" onclick={()=>choose()}>Change contact</button>
       </div>
-      <label>Name in the tree<input required maxlength="100" bind:value={name} /></label>
+      <div class="family-pair">
+        <label>Name in the tree<input required maxlength="100" bind:value={name} /></label>
+        <label>Gender (optional)<select bind:value={gender}>
+          <option value="">Unspecified</option><option value="F">Female</option><option value="M">Male</option>
+        </select></label>
+      </div>
       {#if selected.phones.length}
         <label>Share as WhatsApp
           <select bind:value={phone}>
@@ -102,7 +116,7 @@
       <div class="family-pair">
         <label>Relationship<select aria-label="Relationship" required bind:value={relation}>
           <option value="">Choose relationship</option>
-          {#each Object.entries(relations) as [key,label]}<option value={key}>{label}</option>{/each}
+          {#each Object.keys(relations) as key}<option value={key}>{relationshipLabel(key,gender)}</option>{/each}
         </select></label>
         <label>Related to<select aria-label="Related to" required bind:value={relativeId}>
           {#each people as p}<option value={p.id}>{p.profile.name}</option>{/each}
@@ -110,13 +124,16 @@
       </div>
       {#if duplicate}
         <p role="alert">{duplicate.profile.name} is already in the tree. Use New connection to link them, or give a different person a distinct name.</p>
+      {:else if isCousin(relation) && relative}
+        <p>{cousinDescription(relation,name,relative.profile.name)}</p>
       {:else if relation && relative}
-        <p><strong>{name}</strong> · {relations[relation]} of <strong>{relative.profile.name}</strong></p>
+        <p><strong>{name}</strong> · {relationshipLabel(relation,gender)} of <strong>{relative.profile.name}</strong></p>
       {/if}
-      <small>Only the name, relationship and any WhatsApp number you choose will be shared. This creates a profile without sending an invitation or granting access.</small>
+      <small>Members see the name, relationship, selected gender and any WhatsApp number you choose. This creates a profile without granting access.</small>
       <button class="primary" disabled={!!duplicate || !name.trim() || !relative || !relation || busy}>Add to tree</button>
     </form>
   {:else}
+    {#if privateAccess || fileContacts}
     <p>Search {fileContacts?'the selected file':'your private workspace'} and choose one person.</p>
     <label>Search contacts<input type="search" bind:value={query} placeholder="Name or phone number" /></label>
     <div class="matches" aria-busy={loading}>
@@ -128,8 +145,9 @@
       {:else}<p>{loading?'Searching…':'No matching contacts.'}</p>{/each}
     </div>
     {#if results.length===40}<small>Showing the first 40 matches. Type more to narrow the results.</small>{/if}
+    {/if}
     {#if fileContacts}
-      <button onclick={()=>{fileContacts=undefined;query=''}}>Search private workspace</button>
+      <button onclick={()=>{fileContacts=undefined;query=''}}>{privateAccess ? 'Search private workspace' : 'Choose another file'}</button>
     {:else}
       <label>Use another address book (.vcf)
         <input type="file" accept=".vcf,text/vcard" onchange={e=>readFile(e.currentTarget.files?.[0])} />

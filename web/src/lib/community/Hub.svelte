@@ -1,5 +1,6 @@
 <script lang="ts">
   import './community.css'
+  import WorkspaceExit from '../WorkspaceExit.svelte'
   let kind = $state('workspace')
   let phone = $state('')
   let slug = $state('')
@@ -35,7 +36,7 @@
 
 <div class="community">
   <main>
-    <header><h1>sondergraph</h1></header>
+    <header class="page-head"><h1>sondergraph</h1><WorkspaceExit /></header>
     <section class="family-card">
       {#if sites}
         <h2>Your workspaces</h2>

@@ -62,16 +62,106 @@ internal static class CommunityEndpoints
         api.MapPost("/add-contact", AddContact).WithMetadata(new CommunityAuth.AdminWorkspace())
             .AddEndpointFilter(HostedServer.LockWrites);
         writes.MapPost("/profile", SaveProfile);
+        writes.MapPost("/history", SaveHistory);
+        writes.MapPost("/role", SetRole);
+        writes.MapPost("/remove-member", RemoveMember);
         writes.MapPost("/from-contact", FromContact);
         writes.MapPost("/connection", Link);
     }
 
-    private static IResult Session(CommunitySession s, HttpContext http)
+    private sealed record RoleRequest(string Id, string Role);
+
+    private static IResult SetRole(CommunitySession session, RoleRequest request)
+    {
+        session.RequireAdmin();
+        if (request.Id == session.Config.FounderId || request.Role is not ("advisor" or "member"))
+            throw new CommunityError("Choose a member or trusted advisor role.");
+        var accounts = session.Data.Accounts;
+        var index = accounts.FindIndex(a => a.PersonId == request.Id);
+        if (index < 0) throw new CommunityError("Choose an approved member.");
+        accounts[index] = accounts[index] with { Advisor = request.Role == "advisor" };
+        session.Save();
+        return Results.Ok();
+    }
+
+    private static IResult RemoveMember(CommunitySession session, IdRequest request)
+    {
+        var data = session.Data;
+        if (!session.CanRemove(request.Id, DateTimeOffset.UtcNow))
+            throw new CommunityError("You cannot remove this member.", 403);
+        var person = data.Find(request.Id);
+        if (data.Queue.Exists(a => a.ClaimId == request.Id || a.RelativeId == request.Id || a.Referrer == request.Id))
+            throw new CommunityError("Review pending applications involving this person first.", 409);
+        data.People.Remove(person);
+        data.Links.RemoveAll(l => l.From == request.Id || l.To == request.Id);
+        data.Accounts.RemoveAll(a => a.PersonId == request.Id);
+        data.Referrals.RemoveAll(r => r.Issuer == request.Id);
+        data.PrivateContacts.Remove(request.Id);
+        data.Creations.Remove(request.Id);
+        session.Save();
+        return Results.Ok();
+    }
+
+    private sealed record HistoryRequest(string City, string? Text);
+
+    private static IResult SaveHistory(CommunitySession session, HistoryRequest request)
+    {
+        session.RequireManager();
+        var city = Profile.Text(request.City, 100);
+        var text = request.Text?.Trim() ?? "";
+        if (city.Length == 0 || text.Length > 6000)
+            throw new CommunityError("Enter a city and up to 6000 characters of history.");
+        var pages = session.Data.History;
+        var key = pages.Keys.FirstOrDefault(k => string.Equals(k, city, StringComparison.OrdinalIgnoreCase)) ?? city;
+        if (text.Length == 0) pages.Remove(key);
+        else pages[key] = text;
+        session.Save();
+        return Results.Ok();
+    }
+
+    // Keep the private workspace out of public profiles, member sessions and seed exports.
+    private sealed record ContactMatch(string Id, string? Gender);
+    private static Dictionary<string, ContactMatch>? Matches(CommunitySession session, WorkspaceProvider provider)
+    {
+        var store = provider.Store();
+        if (!store.IsOk) return null;
+        var all = store.ValueOrThrow().ListAll(out _);
+        if (!all.IsOk) return null;
+        var ids = new Dictionary<string, Core.Person>();
+        var profiles = new Dictionary<string, Core.Person>();
+        var names = new Dictionary<string, Core.Person>(StringComparer.OrdinalIgnoreCase);
+        var numbers = new Dictionary<string, Core.Person>();
+        foreach (var person in all.ValueOrThrow())
+        {
+            ids[person.Id] = person;
+            foreach (var familyId in person.FamilyProfiles) profiles.TryAdd(familyId, person);
+            names.TryAdd(person.Name.Trim(), person);
+            foreach (var number in person.Phones) numbers.TryAdd(Core.Person.DigitsOnly(number), person);
+        }
+        var self = session.Member.PersonId;
+        var matches = new Dictionary<string, ContactMatch>();
+        foreach (var relative in session.Data.People)
+        {
+            if (relative.Id == self) continue;
+            var profile = relative.Profile;
+            var linked = session.Data.PrivateContacts.GetValueOrDefault(relative.Id);
+            var match = profiles.GetValueOrDefault(relative.Id)
+                ?? (linked == null ? null : ids.GetValueOrDefault(linked))
+                ?? (profile.WhatsApp is { Length: > 0 } phone ? numbers.GetValueOrDefault(Core.Person.DigitsOnly(phone)) : null)
+                ?? names.GetValueOrDefault(profile.Name.Trim());
+            if (match != null) matches[relative.Id] = new(match.Id, match.GenderWasInferred ? null : match.Gender);
+        }
+        return matches;
+    }
+
+    private static IResult Session(CommunitySession s, HttpContext http, WorkspaceProvider provider)
     {
         var me = s.Current;
         var login = s.Login;
         var approved = me != null;
         var admin = s.IsAdmin;
+        var manager = s.CanManage;
+        var now = DateTimeOffset.UtcNow;
         var features = approved ? s.Features : null;
         var waiting = login != null && s.Data.Queue.Exists(a => a.Login == login);
         var people = !approved ? [] : s.Data.People
@@ -91,8 +181,15 @@ internal static class CommunityEndpoints
             password = me?.PasswordHash != null,
             myId = me?.PersonId,
             people,
+            s.Config.Subregions,
+            history = features?.Tree == true ? s.Data.History : null,
+            contacts = admin ? Matches(s, provider) : null,
+            manager,
+            roles = manager ? s.Data.Accounts.ToDictionary(a => a.PersonId,
+                a => a.PersonId == s.Config.FounderId ? "admin" : a.Advisor ? "advisor" : "member") : null,
+            removable = manager ? people.Where(p => s.CanRemove(p.Id, now)).Select(p => p.Id).ToArray() : [],
             links = features?.Tree != true ? [] : s.Data.Links.Select(l => new { l.From, l.To, l.Kind, l.Parent, l.Blood }).ToArray(),
-            queue = !admin ? [] : s.Data.Queue.Select(a => new
+            queue = !manager ? [] : s.Data.Queue.Select(a => new
             {
                 a.Id, a.Profile, a.ClaimId, a.RelativeId, a.NewRelative, a.Relation, a.Referrer, a.Submitted,
                 verification = a.Login.StartsWith("phone:", StringComparison.Ordinal) ? "WhatsApp" : "Facebook",
@@ -108,9 +205,9 @@ internal static class CommunityEndpoints
         string? NewRelative, string Relation);
     private sealed record Decision(string Id, bool Approve);
     private sealed record ProfileRequest(string? Id, Profile Profile, bool Create);
-    // Accept only the fields the admin reviewed. A private person ID, notes, tags,
-    // email and authentication details never become part of the family record.
-    private sealed record ContactRequest(string Name, string? WhatsApp, string RelativeId, string Relation);
+    // Keep private IDs separate from shared profiles. No notes, tags, emails or account data.
+    private sealed record ContactRequest(string Name, string? WhatsApp, string RelativeId, string Relation,
+        string? ContactId = null, string? Gender = null);
     private sealed record ConnectionRequest(Connection Link, bool Remove);
     private sealed record IdRequest(string Id);
 
@@ -163,10 +260,10 @@ internal static class CommunityEndpoints
 
     private static IResult Review(CommunitySession session, Decision request)
     {
-        session.RequireAdmin();
+        session.RequireManager();
         var data = session.Data;
         var entry = data.Queue.Find(a => a.Id == request.Id) ?? throw new CommunityError("Request already handled.", 409);
-        if (request.Approve) data.Approve(entry);
+        if (request.Approve) data.Approve(entry, session.Member.PersonId);
         data.Queue.Remove(entry);
         session.Save();
         return Results.Ok();
@@ -225,31 +322,42 @@ internal static class CommunityEndpoints
         var id = request.Id ?? member.PersonId;
         if (request.Create)
         {
-            session.RequireAdmin();
+            session.RequireManager();
             id = CommunityData.NewId();
-            people.Add(new(id, clean));
+            session.Data.AddPerson(new(id, clean), member.PersonId);
         }
         else
         {
-            if (id != member.PersonId) session.RequireAdmin();
+            if (id != member.PersonId) session.RequireManager();
+            if (id == session.Config.FounderId) session.RequireAdmin();
             people[people.IndexOf(session.Data.Find(id))] = new(id, clean);
         }
         session.Save();
         return Results.Ok(new { id });
     }
 
-    private static IResult FromContact(CommunitySession session, ContactRequest request)
+    private static IResult FromContact(CommunitySession session, ContactRequest request, WorkspaceProvider provider)
     {
-        session.RequireAdmin();
+        session.RequireManager();
+        if (request.ContactId != null) session.RequireAdmin();
         var data = session.Data;
-        var profile = new Profile(request.Name, WhatsApp: request.WhatsApp).Clean();
+        var profile = new Profile(request.Name, WhatsApp: request.WhatsApp, Gender: request.Gender).Clean();
         var relative = data.Find(request.RelativeId);
         if (data.People.Any(p => string.Equals(p.Profile.Name, profile.Name, StringComparison.OrdinalIgnoreCase)
             || (!string.IsNullOrEmpty(profile.WhatsApp) && p.Profile.WhatsApp == profile.WhatsApp)))
             throw new CommunityError("This name or WhatsApp number is already in the tree. Use New connection for an existing person.", 409);
         var id = CommunityData.NewId();
         var edge = CommunityData.Relationship(id, relative.Id, request.Relation);
-        data.People.Add(new(id, profile));
+        if (request.ContactId is { Length: > 0 } contactId)
+        {
+            var store = provider.Store().ValueOrThrow();
+            if (!store.ListAll(out _).ValueOrThrow().Any(person => person.Id == contactId && person.IsPerson))
+                throw new CommunityError("Choose a contact in this workspace.");
+            if (data.PrivateContacts.ContainsValue(contactId))
+                throw new CommunityError("This contact is already in the tree.", 409);
+            data.PrivateContacts[id] = contactId;
+        }
+        data.AddPerson(new(id, profile), session.Member.PersonId);
         data.AddLink(edge);
         session.Save();
         return Results.Ok(new { id });
@@ -257,7 +365,7 @@ internal static class CommunityEndpoints
 
     private static IResult Link(CommunitySession session, ConnectionRequest request)
     {
-        session.RequireAdmin();
+        session.RequireManager();
         if (request.Link == null) throw new CommunityError("Choose a connection.");
         if (request.Remove) session.Data.Links.Remove(request.Link);
         else session.Data.AddLink(request.Link);
@@ -268,14 +376,15 @@ internal static class CommunityEndpoints
     private static IResult AddContact(CommunitySession session, WorkspaceProvider provider, IdRequest request)
     {
         session.RequireAdmin();
+        if (request.Id == session.Member.PersonId)
+            throw new CommunityError("You cannot add your own profile to contacts.");
         var profile = session.Data.Find(request.Id).Profile;
         var store = provider.Store().ValueOrThrow();
-        var existing = store.ListAll(out _).ValueOrThrow();
-        if (existing.Any(p => string.Equals(p.Name, profile.Name, StringComparison.OrdinalIgnoreCase)
-            || (profile.WhatsApp is { Length: > 0 } phone && p.Phones.Any(n => Core.Person.DigitsOnly(n) == Core.Person.DigitsOnly(phone)))))
+        var matches = Matches(session, provider) ?? throw new CommunityError("Cannot check your contacts.", 503);
+        if (matches.ContainsKey(request.Id))
             throw new CommunityError("A matching name or number is already in your personal contacts.", 409);
         var result = new People.PersonCreator(store).Create(profile.Name,
-            string.IsNullOrEmpty(profile.WhatsApp) ? [] : [profile.WhatsApp], [], []);
+            string.IsNullOrEmpty(profile.WhatsApp) ? [] : [profile.WhatsApp], familyProfile: request.Id);
         return result.IsOk ? Results.Ok(new { result.ValueOrThrow().Id }) : Results.BadRequest(new { error = result.Message });
     }
 }

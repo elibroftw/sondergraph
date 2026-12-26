@@ -166,10 +166,13 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
   color: var(--secondary);
 }
 .workspace-btn, .workspace-info { max-width: 230px; }
+.workspace-actions { display: flex; align-items: center; gap: 10px; min-width: 0; margin-left: auto; }
 .workspace-info span, .workspace-path { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .workspace-btn { padding: 8px 11px; background: var(--panel-raised); }
 .workspace-btn:hover { border-color: var(--accent); }
 .server { overflow-wrap: anywhere; flex-wrap: wrap; justify-content: end; }
+.workspace-owner { font-size: 13px; color:var(--text); font-weight:700; }
+.workspace-owner small { display:block; color:var(--accent-bright); font-weight:650; font-size:12px; }
 .page-head, .workspace-heading, .page-actions, .graph-summary {
   display: flex;
   flex-wrap: wrap;
@@ -197,7 +200,7 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
   .mast-inner { flex-wrap: wrap; padding-top: 14px; gap: 4px 12px; }
   .mast-inner nav { order: 1; width: 100%; justify-content: space-between; }
   .mast-inner nav button { min-height: 48px; }
-  .workspace-btn, .workspace-info, .server { max-width: 42%; }
+  .workspace-actions, .workspace-info, .mast-inner > .server { max-width: 46%; }
 }
 @media(max-width: 790px) {
   .app .page-head { position: relative; }

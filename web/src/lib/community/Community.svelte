@@ -4,18 +4,24 @@
   import Appearance from '../Appearance.svelte'
   import Icon from '../Icon.svelte'
   import SetupBack from '../SetupBack.svelte'
+  import WorkspaceExit from '../WorkspaceExit.svelte'
   import Tree from './Tree.svelte'
   import Join from './Join.svelte'
   import Domain from './Domain.svelte'
   import FromContacts from './FromContacts.svelte'
+  import { cousinDescription, isCousin } from '../cousins'
   import type { FamilyContact } from './model'
   import { familyHome } from '../server'
   import ProfileFields from './ProfileFields.svelte'
-  import { community, relations, seedConfig, type Person, type Session, type Profile, type Link } from './model'
+  import { community, relations, relationshipLabel, seedConfig, type Person, type Session, type Profile, type Link } from './model'
+  import History from './History.svelte'
   import './community.css'
 
-  let { onhome, onworkspace, firstVisit, initialContact }: { onhome?: () => void; onworkspace?: () => void; firstVisit?: boolean; initialContact?:FamilyContact } = $props()
-  type Page = 'Tree' | 'Referrals' | 'Review' | 'Manage' | 'Settings' | 'Profile' | 'Contacts'
+  let { onhome, onworkspace, firstVisit, initialContact, oncontact }: {
+    onhome?: () => void; onworkspace?: (owner:string,id?:string) => void; firstVisit?: boolean
+    initialContact?:FamilyContact; oncontact?:(id:string)=>void
+  } = $props()
+  type Page = 'Tree' | 'Referrals' | 'Review' | 'Manage' | 'Settings' | 'Profile' | 'Contacts' | 'History'
   let candidate = $state<FamilyContact>()
   let page = $state<Page>('Tree')
   let session = $state<Session>()
@@ -36,11 +42,13 @@
   let challenge = $state('')
   const people = $derived([...(session?.people ?? [])].sort((a,b) => a.profile.name.localeCompare(b.profile.name)))
   const nameOf = (id?:string) => people.find(p => p.id === id)?.profile.name ?? 'Unknown'
+  const genderOf = (id:string) => people.find(p => p.id === id)?.profile.gender ?? session?.contacts?.[id]?.gender
   function pages(s: Session): Page[] {
-    if (s.preview) return ['Tree', 'Manage', 'Settings']
+    if (s.preview) return ['Tree', 'Manage', 'History', 'Settings']
     const allowed: Page[] = []
     if (s.features?.tree) allowed.push('Tree')
-    if (s.admin) allowed.push('Manage', 'Review')
+    if (s.features?.tree && (s.manager || Object.keys(s.history ?? {}).length)) allowed.push('History')
+    if (s.manager) allowed.push('Manage', 'Review')
     if (s.features?.referrals) allowed.push('Referrals')
     if (s.features?.profile || s.features?.accountSecurity) allowed.push('Settings')
     return allowed
@@ -56,7 +64,10 @@
     try {
       const next = await community<Session>('session')
       if (next.status === 'approved' && session?.status !== 'approved') {
-        if (next.personal && next.admin && firstVisit && onworkspace) { onworkspace(); return }
+        if (next.personal && next.admin && firstVisit && onworkspace) {
+          onworkspace(next.people.find(p=>p.id===next.myId)?.profile.name ?? next.author)
+          return
+        }
         page = home(next)
         if (initialContact && next.admin) {
           candidate = initialContact
@@ -67,7 +78,8 @@
       session = next
       if (!next.people.some(p => p.id === focus)) focus = next.myId || ''
       if (next.status !== 'approved') page = 'Tree'
-      if (!from) from = next.myId || ''
+      if (!next.people.some(p => p.id === from)) from = next.myId || ''
+      if (!next.people.some(p => p.id === to)) to = ''
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       session = undefined
@@ -148,8 +160,7 @@
         {#if session?.status === 'approved' && page !== home(session)}
           {@const start = home(session)}
           <SetupBack label={start === 'Tree' ? 'Back to family tree' : 'Back to ' + start} onhome={() => go(start)} />
-        {:else if onhome}<SetupBack {onhome} />
-        {:else}<SetupBack />{/if}
+        {:else if onhome}<SetupBack {onhome} />{/if}
         <div>
           <span class="family-kicker">{session?.preview ? 'Private family workspace' : 'Family community'}</span>
           <h1>{session?.name || 'Sondergraph'}</h1>
@@ -158,9 +169,14 @@
       {#if session?.status === 'approved'}
         <div class="family-account">
           <Avatar name={nameOf(session.myId)} />
-          <span>{nameOf(session.myId)}<small>{session.admin ? 'Administrator' : 'Member'}</small></span>
+          <span class="identity">{nameOf(session.myId)}
+            {#if session.manager}<small>{session.admin ? 'Administrator' : 'Trusted advisor'}</small>{/if}
+          </span>
           {#if !session.preview}<button onclick={logout}>Sign out</button>{/if}
+          {#if !onhome && page === home(session)}<WorkspaceExit />{/if}
         </div>
+      {:else if !onhome}
+        <WorkspaceExit />
       {/if}
     </header>
 
@@ -177,23 +193,29 @@
       <nav class="view-tabs" aria-label="Family community">
         {#each labels as label}
           <button aria-current={label === page ? 'page' : undefined} onclick={() => go(label)}>
-            <Icon name={label === 'Tree' ? 'tree' : label === 'Settings' ? 'settings' : label === 'Referrals' ? 'link' : 'people'} size={17} />
+            <Icon name={label === 'Tree' ? 'tree' : label === 'Settings' ? 'settings' : label === 'History' ? 'history' : label === 'Referrals' ? 'link' : 'people'} size={17} />
             {label}{label === 'Review' && s.queue.length ? ' (' + s.queue.length + ')' : ''}
           </button>
         {/each}
         {#if s.admin && onworkspace && !s.preview}
-          <button class="private-workspace" onclick={onworkspace}>Private workspace</button>
+          <button class="private-workspace" onclick={() => onworkspace?.(nameOf(s.myId))}>Private workspace</button>
         {/if}
       </nav>
       {/if}
       {#if !labels.length}
         <p>No member features are enabled. Contact the administrator for access.</p>
       {:else if page === 'Tree' && s.features?.tree}
-        <Tree session={s} bind:focus {edit} addContact={person => {
+        <Tree session={s} bind:focus {edit} oncontact={id => {
+          if (onworkspace) onworkspace(nameOf(s.myId),id)
+          else oncontact?.(id)
+        }} addContact={person => {
           const destination = s.preview ? 'your personal contacts' : 'your private workspace'
-          if (confirm('Copy ' + person.profile.name + ' and their shared WhatsApp number into ' + destination + '?'))
+          const shared = person.profile.whatsApp ? ' and their shared WhatsApp number' : ''
+          if (confirm('Copy ' + person.profile.name + shared + ' into ' + destination + '?'))
             void update('add-contact', { id: person.id }, 'Added to ' + destination + '.')
         }} />
+      {:else if page === 'History' && s.features?.tree}
+        <History session={s} {reload} />
       {:else if page === 'Referrals' && s.features?.referrals}
         <section class="family-card">
           <span class="family-kicker">One use · 7 days</span>
@@ -226,15 +248,20 @@
             </div>
           {/each}
         </section>
-      {:else if page === 'Review' && s.admin}
+      {:else if page === 'Review' && s.manager}
         <section class="family-card">
           <h2>Membership requests</h2>
           {#each s.queue as entry}
+            {@const relativeName = entry.relativeId ? nameOf(entry.relativeId) : entry.newRelative + ' (new person)'}
             <article>
               <span class="family-kicker">{entry.verification} verified · {new Date(entry.submitted).toLocaleDateString()}</span>
               <h3>{entry.profile.name}</h3>
-              <p>{[entry.profile.occupation, entry.profile.place, entry.profile.about].filter(Boolean).join(' · ')}</p>
-              <p>{relations[entry.relation]} of <strong>{entry.relativeId ? nameOf(entry.relativeId) : entry.newRelative + ' (new person)'}</strong></p>
+              <p>{[entry.profile.occupation, entry.profile.subregion, entry.profile.place, entry.profile.about].filter(Boolean).join(' · ')}</p>
+              {#if isCousin(entry.relation)}
+                <p>{cousinDescription(entry.relation,entry.profile.name,relativeName)}</p>
+              {:else}
+                <p>{relationshipLabel(entry.relation,entry.profile.gender)} of <strong>{relativeName}</strong></p>
+              {/if}
               <p>Referred by {nameOf(entry.referrer)}</p>
               {#if entry.claimId}<p>Requests ownership of <strong>{nameOf(entry.claimId)}</strong>. Approval replaces that profile’s details.</p>{/if}
               <p>{entry.profile.whatsApp ?? ''} {entry.profile.messenger ?? ''}</p>
@@ -244,8 +271,8 @@
           {:else}<p>No requests awaiting approval.</p>{/each}
           <button onclick={reload}>Refresh requests</button>
         </section>
-      {:else if page === 'Contacts' && s.admin}
-        <FromContacts {people} {focus} initial={candidate} oncancel={() => go('Manage')}
+      {:else if page === 'Contacts' && s.manager}
+        <FromContacts {people} {focus} initial={candidate} privateAccess={s.admin} contacts={s.contacts} oncancel={() => go('Manage')}
           ondone={async id => {
             await reload()
             focus = from = id
@@ -253,7 +280,8 @@
             page = 'Tree'
             notice = 'Added to the family tree.'
           }}/>
-      {:else if page === 'Manage' && s.admin}
+      {:else if page === 'Manage' && s.manager}
+        {@const role = s.roles?.[from]}
         <section class="manage">
           <div class="manage-heading">
             <div>
@@ -275,8 +303,8 @@
                 </select></label>
                 <label>Is the
                   <select bind:value={kind}>
-                    {#each Object.entries(relations).filter(([key]) => !['child','adopted-child'].includes(key)) as [key,label]}
-                      <option value={key}>{label}</option>
+                    {#each Object.keys(relations).filter(key => !['child','adopted-child'].includes(key)) as key}
+                      <option value={key}>{relationshipLabel(key,genderOf(from))}</option>
                     {/each}
                   </select>
                 </label>
@@ -284,6 +312,9 @@
                   <option value="">Choose another person</option>
                   {#each people as p}<option disabled={p.id === from} value={p.id}>{p.profile.name}</option>{/each}
                 </select></label>
+                {#if isCousin(kind)}
+                  <small>{to && from !== to ? cousinDescription(kind,nameOf(from),nameOf(to)) : 'Choose whose side of the family to record under “Of”.'}</small>
+                {/if}
                 <button class="primary" disabled={busy || !to || from === to}>Add connection</button>
               </form>
             </div>
@@ -292,19 +323,44 @@
               {#each s.links.filter(edge => edge.from === from || edge.to === from) as edge}
                 <div class="family-row">
                   <Avatar name={nameOf(edge.from)} />
-                  <span>{nameOf(edge.from)}<small>{relations[edge.kind]} of {nameOf(edge.to)}</small></span>
+                  <span>{nameOf(edge.from)}<small>{isCousin(edge.kind)
+                    ? cousinDescription(edge.kind,nameOf(edge.from),nameOf(edge.to))
+                    : relationshipLabel(edge.kind,genderOf(edge.from)) + ' of ' + nameOf(edge.to)}</small></span>
                   <button disabled={busy} onclick={() => { if (confirm('Remove this connection?')) link(edge, true) }}>Unlink</button>
                 </div>
               {:else}<p>No connections yet.</p>{/each}
             </div>
           </div>
         </section>
-        {#if s.hub}<section class="family-card"><Domain /></section>{/if}
+        <section class="family-card">
+          <h3>Membership</h3>
+          <label>Family member<select aria-label="Family member" bind:value={from}>
+            {#each people as p}<option value={p.id}>{p.profile.name}</option>{/each}
+          </select></label>
+          <p>{role === 'admin' ? 'Administrator' : role === 'advisor' ? 'Trusted advisor' : role === 'member' ? 'Member' : 'Unclaimed profile'}</p>
+          {#if s.admin && (role === 'member' || role === 'advisor')}
+            <small>Trusted advisors can review requests, edit family profiles and history, and manage connections. They can remove only people they added within the last 24 hours.</small>
+            <button disabled={busy} onclick={() => {
+              const promote = role === 'member'
+              if (confirm((promote ? 'Make ' : 'Remove ') + nameOf(from) + (promote ? ' a trusted advisor?' : ' as a trusted advisor?')))
+                void update('role', {id:from, role:promote ? 'advisor' : 'member'}, 'Role updated.')
+            }}>{role === 'member' ? 'Make trusted advisor' : 'Return to member'}</button>
+          {:else if !s.admin}
+            <small>You can remove people you added within the last 24 hours.</small>
+          {/if}
+          {#if s.removable?.includes(from)}
+            <button disabled={busy} onclick={() => {
+              if (confirm('Remove ' + nameOf(from) + ' from the community? Their profile, access, connections and unused referrals will be removed.'))
+                void update('remove-member', {id:from}, 'Removed from the community.')
+            }}>Remove from community</button>
+          {/if}
+        </section>
+        {#if s.admin && s.hub}<section class="family-card"><Domain /></section>{/if}
       {:else if page === 'Profile' && s.features?.profile}
         <section class="family-card">
           <h2>{editing ? 'Edit profile' : 'Add a person'}</h2>
           <form onsubmit={save}>
-            <ProfileFields bind:profile={draft} />
+            <ProfileFields bind:profile={draft} subregions={s.subregions} />
             <button class="primary" disabled={busy}>Save profile</button>
             <button type="button" onclick={() => go(home(s))}>Cancel</button>
           </form>

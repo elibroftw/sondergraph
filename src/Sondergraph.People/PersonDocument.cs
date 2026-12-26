@@ -37,7 +37,9 @@ public static class PersonDocument
         output.Append("name: ").Append(Yaml.Scalar(person.Name)).Append('\n');
 
         Yaml.WriteList(output, "aliases", person.Aliases);
+        if (person.FamilyProfiles.Count > 0) Yaml.WriteList(output, "familyProfiles", person.FamilyProfiles);
         Yaml.WriteList(output, "phones", person.Phones);
+        if (person.RemovedPhones.Count > 0) Yaml.WriteList(output, "removedPhones", person.RemovedPhones);
         Yaml.WriteList(output, "emails", person.Emails);
         Yaml.WriteList(output, "tags", person.Tags);
         Yaml.WriteList(output, "sources", person.Sources);
@@ -87,6 +89,8 @@ public static class PersonDocument
         {
             Yaml.WriteList(output, "parents", person.Parents);
         }
+        if (person.MaternalCousins.Count > 0) Yaml.WriteList(output, "maternalCousins", person.MaternalCousins);
+        if (person.PaternalCousins.Count > 0) Yaml.WriteList(output, "paternalCousins", person.PaternalCousins);
 
         // Omitted when unset, since most contacts will never have one recorded.
         if (!string.IsNullOrWhiteSpace(person.Gender))
@@ -204,7 +208,9 @@ public static class PersonDocument
             Id = id,
             Name = name,
             Aliases = lists.GetValueOrDefault("aliases", []),
+            FamilyProfiles = lists.GetValueOrDefault("familyProfiles", []),
             Phones = lists.GetValueOrDefault("phones", []),
+            RemovedPhones = lists.GetValueOrDefault("removedPhones", []),
             Emails = lists.GetValueOrDefault("emails", []),
             Tags = lists.GetValueOrDefault("tags", []),
             Sources = lists.GetValueOrDefault("sources", []),
@@ -221,6 +227,8 @@ public static class PersonDocument
             // Preserved exactly as typed: the user decides the vocabulary.
             FriendsWith = lists.GetValueOrDefault("friendsWith", []),
             Parents = lists.GetValueOrDefault("parents", []),
+            MaternalCousins = lists.GetValueOrDefault("maternalCousins", []),
+            PaternalCousins = lists.GetValueOrDefault("paternalCousins", []),
             Kind = ParseKind(scalars.GetValueOrDefault("kind")),
             NotAContact = string.Equals(
                 scalars.GetValueOrDefault("notAContact")?.Trim(),

@@ -1,4 +1,6 @@
 import { siteFetch as fetch } from './server'
+import type { CousinKind } from './cousins'
+import { formatPerson } from './names'
 // Typed client for the sondergraph API.
 //
 // All requests are relative, so the same code works when the UI is served by the API (the
@@ -28,6 +30,7 @@ export interface PersonSummary {
   howWeMet: string | null
   howWeMetLabel: string
   gender: string | null
+  genderInferred?: boolean
   friendsWith: string[]
   /** People who list this person as a mutual. Used to show which links are returned. */
   listedBy: string[]
@@ -286,6 +289,8 @@ export interface NetworkPerson {
   isMe: boolean
   tier: string
   parents: string[]
+  maternalCousins?: string[]
+  paternalCousins?: string[]
   locations: { place: string; kind: string; coordinates: Coordinates | null }[]
 }
 
@@ -320,10 +325,12 @@ export const api = {
   networkPeople: (filters: Filters) => {
     const params = searchParams(filters)
     params.set('network', 'true')
-    return request<NetworkPerson[]>('/api/people?' + params)
+    return request<NetworkPerson[]>('/api/people?' + params).then(rows => rows.map(formatPerson))
   },
   setParent: (parentId: string, childId: string, remove = false) =>
     patch<{ saved: boolean }>('/api/graph/parent', { parentId, childId, remove }),
+  setCousin: (cousinId:string, personId:string, kind:CousinKind, remove=false) =>
+    patch<{ saved: boolean }>('/api/graph/cousin', { cousinId, personId, kind, remove }),
   setCoordinates: (place: string, latitude: number, longitude: number) =>
     patch<Coordinates>('/api/graph/place', { place, latitude, longitude }),
   exports: () => request<ContactExport[]>('/api/contacts/exports'),
@@ -355,10 +362,14 @@ export const api = {
     const params = searchParams({ query, tier, platform, place, fixes, reachable })
     const suffix = params.toString()
     return request<PersonPage>(`/api/people${suffix ? `?${suffix}` : ''}`, signal)
+      .then(page => ({ ...page, people: page.people.map(formatPerson) }))
   },
 
   person: (id: string, signal?: AbortSignal) =>
-    request<PersonDetail>(`/api/people/${encodeURIComponent(id)}`, signal),
+    request<PersonDetail>(`/api/people/${encodeURIComponent(id)}`, signal).then(person => ({
+      ...formatPerson(person), knownThrough:person.knownThrough && formatPerson(person.knownThrough),
+      metThrough:person.metThrough.map(formatPerson),
+    })),
 
   duplicates: (signal?: AbortSignal) =>
     request<{ groups: number; duplicates: DuplicateGroup[] }>('/api/duplicates', signal),
@@ -485,7 +496,8 @@ export const api = {
         degree: number
       }[]
       edges: { from: string; to: string; cluster: number; reciprocal: boolean }[]
-    }>('/api/graph?includeUnlinked=' + includeUnlinked + (reachable?'&reachable=true':''), signal),
+    }>('/api/graph?includeUnlinked=' + includeUnlinked + (reachable?'&reachable=true':''), signal)
+      .then(graph => ({...graph, nodes:graph.nodes.map(formatPerson)})),
 
   /**
    * The tag landscape: every meaningful tag with its members, largest first.
@@ -503,7 +515,8 @@ export const api = {
         count: number
         members: { id: string; name: string; tier: string }[]
       }[]
-    }>('/api/graph/tags' + (reachable?'?reachable=true':''), signal),
+    }>('/api/graph/tags' + (reachable?'?reachable=true':''), signal)
+      .then(graph => ({...graph,groups:graph.groups.map(g=>({...g,members:g.members.map(formatPerson)}))})),
 
   /** Records a friendship, on both records. */
   addFriend: async (id: string, friendId: string): Promise<string[]> => {
@@ -567,6 +580,10 @@ export const api = {
     await patch(`/api/people/${encodeURIComponent(id)}/kind`, { kind })
   },
 
+  removePhone: async (id: string, phone: string): Promise<void> => {
+    await patch(`/api/people/${encodeURIComponent(id)}/phones`, { remove: phone })
+  },
+
   /** Records a person's gender, preserved exactly as typed. */
   setGender: async (id: string, gender: string | null): Promise<void> => {
     await patch(`/api/people/${encodeURIComponent(id)}/gender`, { gender })
@@ -595,7 +612,8 @@ export const api = {
         count: number
         people: { id: string; name: string }[]
       }[]
-    }>(`/api/guest-lists/${encodeURIComponent(slug)}`, signal),
+    }>(`/api/guest-lists/${encodeURIComponent(slug)}`, signal)
+      .then(list => ({...list,groups:list.groups.map(g=>({...g,people:g.people.map(formatPerson)}))})),
 
   /** Creates or replaces a party: name, date, venue and the guest list. */
   saveGuestList: async (payload: {
@@ -635,7 +653,7 @@ export const api = {
     }>(
       `/api/guest-lists/${encodeURIComponent(slug)}/suggestions${capacity ? `?capacity=${capacity}` : ''}`,
       signal,
-    ),
+    ).then(result => ({...result,suggestions:result.suggestions.map(formatPerson)})),
 
   /** Places recorded on any person, most-used first. Derived, never stored. */
   places: (signal?: AbortSignal) =>

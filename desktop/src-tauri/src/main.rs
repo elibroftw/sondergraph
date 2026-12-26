@@ -498,7 +498,7 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let back = MenuItem::with_id(
         app,
         "setup",
-        "Back to setup",
+        "Exit workspace",
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
@@ -533,7 +533,7 @@ fn back_to_setup(app: &AppHandle) -> tauri::Result<()> {
     app.state::<std::sync::Arc<Backend>>().shutdown();
     log_line("returned to setup");
     if checking_local() {
-        log_line("local check passed: in-app arrow returned to setup");
+        log_line("local check passed: workspace exit returned to setup");
         app.exit(0);
     }
     Ok(())
@@ -640,10 +640,10 @@ async fn open_workspace(window: WebviewWindow, server: Option<String>, resume: O
             .initialization_script(
                 r#"
                 const check = setInterval(() => {
-                    const back = document.querySelector('.setup-back');
-                    if (back && document.querySelector('.workspace-btn') && document.styleSheets.length) {
+                    const exit = document.querySelector('.workspace-actions .workspace-exit');
+                    if (exit && document.querySelector('.workspace-btn') && document.styleSheets.length) {
                         clearInterval(check);
-                        back.click();
+                        exit.click();
                     }
                 }, 100);
             "#,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { prefix } from '../server'
-  import { community, relations, type Profile, type Session } from './model'
+  import { cousinDescription, isCousin } from '../cousins'
+  import { community, relations, relationshipLabel, type Profile, type Session } from './model'
   import ProfileFields from './ProfileFields.svelte'
 
   let { session, reload, logout }: { session: Session; reload: () => Promise<void>; logout: () => void } = $props()
@@ -105,7 +106,7 @@
             {#each choices.filter(c => c.claimable) as c}<option value={c.id}>{c.name}</option>{/each}
           </select>
         </label>
-        <ProfileFields bind:profile />
+        <ProfileFields bind:profile subregions={session.subregions} />
         <label>Who are you related to?
           <select required bind:value={relativeId}>
             <option value="">Choose a name</option>
@@ -116,9 +117,13 @@
         {#if relativeId === '+'}<label>Relative’s name<input required maxlength="100" bind:value={newRelative} /></label>{/if}
         <label>I am their
           <select bind:value={relation}>
-            {#each Object.entries(relations) as [key, text]}<option value={key}>{text}</option>{/each}
+            {#each Object.keys(relations) as key}<option value={key}>{relationshipLabel(key,profile.gender)}</option>{/each}
           </select>
         </label>
+        {#if isCousin(relation)}
+          {@const name = relativeId === '+' ? newRelative : choices.find(c=>c.id===relativeId)?.name}
+          {#if name && profile.name}<small>{cousinDescription(relation,profile.name,name)}</small>{/if}
+        {/if}
         <button class="primary" disabled={busy}>Submit for approval</button>
         <button type="button" onclick={() => { choices = []; phrase = ''; error = '' }}>Change referral</button>
       {/if}

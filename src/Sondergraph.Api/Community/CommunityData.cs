@@ -13,7 +13,7 @@ internal sealed class CommunityError(string message, int status = 400) : Excepti
 
 internal sealed record Profile(
     string Name, string? Occupation = null, string? Place = null, string? About = null,
-    string? WhatsApp = null, string? Messenger = null)
+    string? WhatsApp = null, string? Messenger = null, string? Gender = null, string? Subregion = null)
 {
     internal Profile Clean()
     {
@@ -23,7 +23,8 @@ internal sealed record Profile(
         if (handle.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_')))
             throw new CommunityError("Enter a Messenger username without the URL.");
         return new Profile(name, Text(Occupation, 120), Text(Place, 100), Text(About, 600),
-            string.IsNullOrWhiteSpace(WhatsApp) ? "" : Phone(WhatsApp), handle);
+            string.IsNullOrWhiteSpace(WhatsApp) ? "" : Phone(WhatsApp), handle,
+            Gender is "F" or "M" ? Gender : null, Text(Subregion, 100));
     }
 
     internal static string Text(string? value, int limit)
@@ -47,7 +48,14 @@ internal sealed record Relative(string Id, Profile Profile);
 internal sealed record Connection(string From, string To, string Kind)
 {
     internal bool Parent => Kind is "parent" or "adoptive";
-    internal bool Blood => Kind is "parent" or "sibling" or "blood";
+    // From is a cousin on To's side of the family. The reverse side is independent.
+    internal bool Cousin => Kind is "maternal-cousin" or "paternal-cousin";
+    internal bool Blood => Cousin || Kind is "parent" or "sibling" or "blood";
+    internal bool Directional => Parent || Cousin;
+    internal bool Valid => Parent || Blood || Kind is "partner" or "marriage" or "community";
+
+    internal bool Matches(Connection other) => Kind == other.Kind &&
+        ((From == other.From && To == other.To) || (!Directional && From == other.To && To == other.From));
 }
 
 // Missing settings preserve existing installations. Reject spelling mistakes in the
@@ -63,6 +71,8 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
     List<Connection> Links, string? PublicOrigin = null, string DefaultPage = "tree")
 {
     public MemberFeatures MemberFeatures { get; init; } = MemberFeatures.All;
+    public Dictionary<string, string[]> Subregions { get; init; } = [];
+    public Dictionary<string, string> History { get; init; } = [];
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     internal static CommunityConfig Load(string path)
@@ -77,6 +87,11 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
             throw new InvalidDataException("Invalid community metadata, founder or seed people.");
         if (config.MemberFeatures is null || config.DefaultPage is not ("tree" or "referrals" or "settings"))
             throw new InvalidDataException("Provide memberFeatures and set defaultPage to tree, referrals or settings.");
+        if (config.Subregions is null || config.Subregions.Any(entry => string.IsNullOrWhiteSpace(entry.Key)
+            || entry.Key.Length > 100 || entry.Value is null || entry.Value.Any(v => string.IsNullOrWhiteSpace(v) || v.Length > 100))
+            || config.History is null || config.History.Any(entry => string.IsNullOrWhiteSpace(entry.Key)
+                || entry.Key.Length > 100 || string.IsNullOrWhiteSpace(entry.Value) || entry.Value.Length > 6000))
+            throw new InvalidDataException("Use city names with subregion lists and history text up to 6000 characters.");
         return config;
     }
 
@@ -85,7 +100,8 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
 }
 
 internal sealed record Account(string PersonId, string Login, string? LinkedPhone = null,
-    string? PasswordHash = null, int Revision = 0);
+    string? PasswordHash = null, int Revision = 0, bool Advisor = false);
+internal sealed record Creation(string By, DateTimeOffset At);
 internal sealed record Referral(string Id, string Digest, string Issuer, DateTimeOffset Expires);
 internal sealed record Application(string Id, string Login, Profile Profile, string? ClaimId, string? RelativeId,
     string? NewRelative, string Relation, string Referrer, DateTimeOffset Submitted);
@@ -93,8 +109,11 @@ internal sealed record Application(string Id, string Login, Profile Profile, str
 internal sealed class CommunityData
 {
     public List<Relative> People { get; set; } = [];
+    public Dictionary<string, string> PrivateContacts { get; set; } = [];
+    public Dictionary<string, string> History { get; set; } = [];
     public List<Connection> Links { get; set; } = [];
     public List<Account> Accounts { get; set; } = [];
+    public Dictionary<string, Creation> Creations { get; set; } = [];
     public List<Referral> Referrals { get; set; } = [];
     public List<Application> Queue { get; set; } = [];
 
@@ -119,10 +138,10 @@ internal sealed class CommunityData
     {
         Find(edge.From);
         Find(edge.To);
-        if (edge.From == edge.To || edge.Kind is not ("parent" or "adoptive" or "partner" or "sibling" or "blood" or "marriage" or "community"))
+        if (edge.From == edge.To || !edge.Valid)
             throw new CommunityError("Choose two different people and a relationship.");
-        if (Links.Any(e => (e.Kind == edge.Kind || (e.Parent && edge.Parent)) &&
-            ((edge.From == e.From && edge.To == e.To) || (!edge.Parent && edge.From == e.To && edge.To == e.From))))
+        if (Links.Any(e => edge.Matches(e) || (e.From == edge.From && e.To == edge.To &&
+            ((edge.Parent && e.Parent) || (edge.Cousin && e.Cousin)))))
             throw new CommunityError("This relationship is already recorded.");
         if (edge.Parent)
         {
@@ -139,32 +158,40 @@ internal sealed class CommunityData
         Links.Add(edge);
     }
 
-    internal void Approve(Application entry)
+    internal void AddPerson(Relative person, string creator)
+    {
+        People.Add(person);
+        Creations[person.Id] = new(creator, DateTimeOffset.UtcNow);
+    }
+
+    internal void Approve(Application entry, string reviewer)
     {
         if (AccountFor(entry.Login) != null) throw new CommunityError("This account already has a profile.");
         var id = entry.ClaimId ?? NewId();
         if (entry.ClaimId != null)
         {
             if (Accounts.Exists(a => a.PersonId == id)) throw new CommunityError("This profile is already claimed.");
-            People.Remove(Find(id));
+            // Claiming a pre-existing profile must not reset its removal window.
+            People[People.IndexOf(Find(id))] = new(id, entry.Profile);
         }
-        People.Add(new(id, entry.Profile));
+        else AddPerson(new(id, entry.Profile), reviewer);
         var other = entry.RelativeId ?? NewId();
-        if (entry.RelativeId == null) People.Add(new(other, new Profile(entry.NewRelative!)));
+        if (entry.RelativeId == null) AddPerson(new(other, new Profile(entry.NewRelative!)), reviewer);
         var edge = Relationship(id, other, entry.Relation);
-        if (!Links.Contains(edge) && (edge.Parent || !Links.Contains(new(edge.To, edge.From, edge.Kind))))
-            AddLink(edge);
+        if (!Links.Any(edge.Matches)) AddLink(edge);
         Accounts.Add(new(id, entry.Login));
     }
 
-    internal static Connection Relationship(string self, string relative, string relation) => relation switch
+    internal static Connection Relationship(string self, string relative, string relation)
     {
-        "child" => new(relative, self, "parent"),
-        "adopted-child" => new(relative, self, "adoptive"),
-        "parent" or "adoptive" or "sibling" or "partner" or "blood" or "marriage" or "community" =>
-            new(self, relative, relation),
-        _ => throw new CommunityError("Choose a relationship."),
-    };
+        Connection edge = relation switch
+        {
+            "child" => new(relative, self, "parent"),
+            "adopted-child" => new(relative, self, "adoptive"),
+            _ => new(self, relative, relation),
+        };
+        return edge.Valid ? edge : throw new CommunityError("Choose a relationship.");
+    }
 }
 
 internal sealed record CommunitySite(CommunityConfig? Config, string? OwnerLogin, bool Facebook, Workspace? FamilyStorage = null, bool HubMode = false)
@@ -201,7 +228,22 @@ internal sealed class CommunitySession(WorkspaceProvider provider, CommunitySite
     }
     internal Account Member => Current ?? throw new CommunityError("Membership approval is required.", 403);
     internal bool IsAdmin => Current?.PersonId == Config.FounderId;
-    internal MemberFeatures Features => IsAdmin ? MemberFeatures.All : Config.MemberFeatures;
+    internal bool CanManage => IsAdmin || Current?.Advisor == true;
+    internal MemberFeatures Features => CanManage ? MemberFeatures.All : Config.MemberFeatures;
+
+    internal void RequireManager()
+    {
+        if (!CanManage) throw new CommunityError("Only the administrator or a trusted advisor can do that.", 403);
+    }
+
+    internal bool CanRemove(string id, DateTimeOffset now)
+    {
+        if (!CanManage || id == Config.FounderId || id == Member.PersonId) return false;
+        if (IsAdmin) return true;
+        return !Data.Accounts.Exists(a => a.PersonId == id && a.Advisor)
+            && Data.Creations.TryGetValue(id, out var created) && created.By == Member.PersonId
+            && created.At <= now && now - created.At < TimeSpan.FromHours(24);
+    }
 
     internal static ValueTask<object?> LockWrites(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -212,7 +254,8 @@ internal sealed class CommunitySession(WorkspaceProvider provider, CommunitySite
     internal Referral ValidReferral(string? phrase)
     {
         var referral = Data.ValidReferral(phrase);
-        if (!Config.MemberFeatures.Referrals && referral.Issuer != Config.FounderId)
+        if (!Config.MemberFeatures.Referrals && referral.Issuer != Config.FounderId
+            && !Data.Accounts.Exists(a => a.PersonId == referral.Issuer && a.Advisor))
             throw new CommunityError("Member invitations are disabled. Request an administrator invitation.", 403);
         return referral;
     }
@@ -252,6 +295,7 @@ internal sealed class CommunitySession(WorkspaceProvider provider, CommunitySite
         var initial = new CommunityData
         {
             People = config.People.Select(p => new Relative(p.Id, p.Profile.Clean())).ToList(),
+            History = new(config.History),
             Accounts = [new(config.FounderId, owner)],
         };
         foreach (var edge in config.Links) initial.AddLink(edge);

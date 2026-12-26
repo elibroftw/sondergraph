@@ -334,6 +334,12 @@ public sealed class VCardParser : IPlatformParser
                     extra["note"] = property.Value.Trim();
                     break;
 
+                case "GENDER":
+                    var gender = property.Value.Split(';')[0].Trim().ToUpperInvariant();
+                    if (gender is "M" or "F" or "MALE" or "FEMALE")
+                        extra["gender"] = gender[..1];
+                    break;
+
                 case "BDAY":
                     extra["birthday"] = property.Value.Trim();
                     break;

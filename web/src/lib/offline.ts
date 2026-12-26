@@ -2,9 +2,15 @@
 // chooses a single JSON document and the bridge exposes no arbitrary file paths.
 import type { PersonDetail } from './api'
 import { TIERS } from './format'
-import { ancestorsOf, type Link, type Session } from './community/model'
+import { isCousin } from './cousins'
+import { ancestorsOf, genderCode, type Link, type Session } from './community/model'
 
-type Contact = PersonDetail & { parents: string[]; body: string }
+type Contact = PersonDetail & { parents: string[]; maternalCousins?:string[]; paternalCousins?:string[]; body: string; removedPhones?:string[] }
+const digits = (phone:string) => phone.replace(/\D/g,'')
+async function phoneKey(phone:string) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(digits(phone)))
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('')
+}
 type Party = { slug: string; name: string; members: string[] }
 interface Workspace {
   version: 1
@@ -13,6 +19,7 @@ interface Workspace {
   parties: Party[]
   sites?: string[]
   family: Session
+  privateContacts?: Record<string,string>
   pins: {place:string; latitude:number; longitude:number}[]
 }
 declare global {
@@ -93,7 +100,35 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     return response({channels:unique([...values,'Phone','WhatsApp','Email','In person']).map(value=>({value,label:value})),inUse:[],suggested:true})
   }
   if (route==='community') {
-    if (key==='session') return response(family)
+    const matches = () => {
+      const contacts:NonNullable<Session['contacts']> = Object.create(null)
+      for (const {id,profile} of family.people) {
+        if (id === family.myId) continue
+        const contact = find(db.privateContacts?.[id] ?? '') ??
+          people.find(p => profile.whatsApp && p.phones.some(n => digits(n) === digits(profile.whatsApp!))) ??
+          people.find(p => p.name.trim().toLowerCase() === profile.name.trim().toLowerCase())
+        if (contact) contacts[id] = {id:contact.id,gender:contact.genderInferred ? null : contact.gender}
+      }
+      return contacts
+    }
+    if (key==='session') return response({...family,manager:true,contacts:matches(),roles:{[family.myId]:'admin'},
+      removable:family.people.filter(p=>p.id!==family.myId).map(p=>p.id)})
+    if (key==='remove-member') {
+      if (data.id===family.myId) return reject('Cannot remove your own profile.')
+      family.people=family.people.filter(p=>p.id!==data.id)
+      family.links=family.links.filter(l=>l.from!==data.id && l.to!==data.id)
+      if (db.privateContacts) delete db.privateContacts[data.id]
+      return save()
+    }
+    if (key==='history') {
+      const city=data.city.trim(), text=data.text.trim()
+      if (!city || city.length>100 || text.length>6000) return reject('Check the city name and history length.')
+      const pages = new Map(Object.entries(family.history ?? {}))
+      if (text) pages.set(city,text)
+      else pages.delete(city)
+      family.history=Object.fromEntries(pages)
+      return save()
+    }
     if (key==='from-contact') {
       const name = data.name.trim(), whatsApp = (data.whatsApp || '').replace(/[ ()-]/g,'')
       if (!name || name.length>100 || (whatsApp && !/^\+[1-9]\d{6,14}$/.test(whatsApp)))
@@ -101,12 +136,17 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
       if (!family.people.some(p=>p.id===data.relativeId)) return reject('Choose someone in the tree.')
       if (family.people.some(p=>p.profile.name.toLowerCase()===name.toLowerCase() ||
         (whatsApp && p.profile.whatsApp===whatsApp))) return reject('This name or WhatsApp number is already in the tree.')
-      const person = {id:id(),profile:{name,whatsApp}}
+      const person = {id:id(),profile:{name,whatsApp,gender:genderCode(data.gender) || null}}
+      if (data.contactId) {
+        if (!find(data.contactId) || Object.values(matches()).some(c=>c.id===data.contactId))
+          return reject('Choose a contact who is not already in the tree.')
+        ;(db.privateContacts ??= {})[person.id]=data.contactId
+      }
       const child = data.relation==='child' || data.relation==='adopted-child'
       const kind = child ? (data.relation==='child' ? 'parent' : 'adoptive') : data.relation
       family.people.push(person)
       family.links.push({from:child?data.relativeId:person.id,to:child?person.id:data.relativeId,
-        kind,parent:['parent','adoptive'].includes(kind),blood:['parent','blood','sibling'].includes(kind)})
+        kind,parent:['parent','adoptive'].includes(kind),blood:isCousin(kind)||['parent','blood','sibling'].includes(kind)})
       return save({id:person.id})
     }
     if (key==='profile') {
@@ -120,18 +160,23 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     if (key==='connection') {
       const {from,to,kind}=data.link
       const parent=['adoptive','parent'].includes(kind)
-      const matches=(l:Link)=>l.kind===kind && ((l.from===from&&l.to===to)||(!parent&&l.from===to&&l.to===from))
+      const matches=(l:Link)=>l.kind===kind && ((l.from===from&&l.to===to)||(!parent&&!isCousin(kind)&&l.from===to&&l.to===from))
       if (data.remove) family.links=family.links.filter(l=>!matches(l))
       else {
         if (from===to || family.links.some(matches) || (parent && ancestorsOf(from,family.links).has(to))) return reject('Invalid or duplicate connection.')
-        family.links.push({from,to,kind,parent,blood:['parent','blood','sibling'].includes(kind)})
+        if (isCousin(kind) && family.links.some(l=>isCousin(l.kind)&&l.from===from&&l.to===to))
+          return reject('Unlink the existing cousin relationship before changing sides.')
+        family.links.push({from,to,kind,parent,blood:isCousin(kind)||['parent','blood','sibling'].includes(kind)})
       }
       return save()
     }
     if (key==='add-contact') {
-      const p=family.people.find(item=>item.id===data.id)!.profile
-      if (people.some(c=>c.name===p.name || (p.whatsApp && c.phones.includes(p.whatsApp)))) return reject('Contact already exists.')
-      people.push(create(p.name,p.whatsApp?[p.whatsApp]:[]))
+      if (data.id===family.myId) return reject('You cannot add yourself to contacts.')
+      const p=family.people.find(item=>item.id===data.id)?.profile
+      if (!p || matches()[data.id]) return reject('Contact unavailable or already saved.')
+      const person=create(p.name,p.whatsApp?[p.whatsApp]:[])
+      people.push(person)
+      ;(db.privateContacts ??= {})[data.id]=person.id
       return save()
     }
   }
@@ -145,9 +190,22 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
         .map(s=>s.slice(s.indexOf(':')+1).trim()).filter(Boolean)
       const name=fields('FN')[0], phones=fields('TEL'), emails=fields('EMAIL')
       if (!name) continue
-      const old=people.find(p=>p.phones.some(n=>phones.includes(n)) || p.emails.some(e=>emails.includes(e)))
-      if (!old) {const person=create(name,phones,emails); person.sources=['vcard']; people.push(person);added++}
-      else {old.phones=unique([...old.phones,...phones]); old.emails=unique([...old.emails,...emails]);updated++}
+      const gender=genderCode(fields('GENDER')[0]?.split(';')[0]) || null
+      const keys=people.some(p=>p.removedPhones?.length) ? await Promise.all(phones.map(phoneKey)) : []
+      const old=people.find(p=>p.phones.some(n=>phones.includes(n)) || p.emails.some(e=>emails.includes(e))) ??
+        people.find(p=>p.name.toLowerCase()===name.toLowerCase() && keys.some(key=>p.removedPhones?.includes(key)))
+      if (!old) {
+        const person=create(name,unique(phones),emails)
+        person.sources=['vcard']
+        person.gender=gender
+        people.push(person)
+        added++
+      } else {
+        old.phones=unique([...old.phones,...phones.filter((_,i)=>!old.removedPhones?.includes(keys[i]))])
+        old.emails=unique([...old.emails,...emails])
+        old.gender ??= gender
+        updated++
+      }
     }
     if (!added&&!updated) return reject('No readable contacts.')
     return save({recordsSeen:added+updated,peopleCreated:added,peopleUpdated:updated,skipped:0,warnings:0})
@@ -181,6 +239,8 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
       for (const other of db.people) {
         other.friendsWith=other.friendsWith.filter(v=>v!==key)
         other.parents=other.parents.filter(v=>v!==key)
+        other.maternalCousins=other.maternalCousins?.filter(v=>v!==key)
+        other.paternalCousins=other.paternalCousins?.filter(v=>v!==key)
         if (other.knownThrough?.id===key) other.knownThrough=null
       }
       for (const party of db.parties) party.members=party.members.filter(v=>v!==key)
@@ -191,6 +251,10 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     else if (field==='locations') {
       p.locations=p.locations.filter(l=>l.place!==data.place||l.kind!==data.kind)
       if (!data.remove) p.locations.push(data)
+    } else if (field==='phones') {
+      if (!p.phones.includes(data.remove)) return reject('Choose an existing number.')
+      p.phones=p.phones.filter(n=>n!==data.remove)
+      p.removedPhones=unique([...(p.removedPhones??[]),await phoneKey(data.remove)])
     } else if (field==='accounts') {
       if (method==='DELETE') p.accounts=p.accounts.filter(a=>a.platform!==q.get('platform')||a.handle!==q.get('handle'))
       else p.accounts.push(data)
@@ -217,6 +281,17 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
   if (route==='graph') {
     if (key==='place') {
       db.pins=db.pins.filter(pin=>pin.place!==data.place); db.pins.push(data); return save(data)
+    }
+    if (key==='cousin') {
+      const person=find(data.personId), cousin=find(data.cousinId)
+      if (!person || !cousin || person===cousin || !isCousin(data.kind)) return reject('Choose two people and a side.')
+      const maternal=data.kind==='maternal-cousin'
+      const other=maternal?person.paternalCousins:person.maternalCousins
+      if (!data.remove && other?.includes(cousin.id)) return reject('Unlink the existing cousin relationship before changing sides.')
+      const field=maternal?'maternalCousins':'paternalCousins'
+      const ids=person[field] ?? []
+      person[field]=data.remove?ids.filter(id=>id!==cousin.id):unique([...ids,cousin.id])
+      return save({saved:true})
     }
     if (key==='parent') {
       const child=find(data.childId)

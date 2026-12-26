@@ -3,9 +3,12 @@
   import { select, zoom, zoomIdentity, type ZoomBehavior } from 'd3'
   import Avatar from '../Avatar.svelte'
   import Icon from '../Icon.svelte'
-  import { ancestorsOf, contactCard, layout, relations, type Session, type Person } from './model'
+  import { isCousin } from '../cousins'
+  import { familyRelationships, relativeKind } from './kinship'
+  import { ancestorsOf, contactCard, layout, relationshipLabel, type Session, type Person } from './model'
 
-  let { session, focus = $bindable(), edit, addContact }: {
+  let { session, focus = $bindable(), edit, addContact, oncontact }: {
+    oncontact: (id:string) => void
     session: Session
     focus: string
     edit: (person: Person) => void
@@ -19,11 +22,17 @@
   let transform = $state('translate(0px, 0px)')
   const people = $derived(new Map(session.people.map(p => [p.id, p])))
   const current = $derived(people.get(focus))
+  const relationships = $derived(familyRelationships(session))
+  const subtitle = (id:string) => relationships.get(id) ?? 'Relationship unknown'
   const family = $derived(ancestors ? ancestorsOf(focus, session.links) : null)
   const graph = $derived(layout(session.people.filter(p => !family || family.has(p.id)), session.links))
   const matches = $derived(session.people.filter(p =>
-    [p.profile.name, p.profile.occupation, p.profile.place].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
-  const connections = $derived(session.links.filter(l => l.from === focus || l.to === focus))
+    [p.profile.name, p.profile.occupation, p.profile.subregion, p.profile.place].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+  const connections = $derived.by(() => {
+    const known = new Set(session.links.filter(l => l.to === focus && isCousin(l.kind)).map(l => l.from))
+    return session.links.filter(l => l.to === focus ||
+      (l.from === focus && (!isCousin(l.kind) || !known.has(l.to))))
+  })
 
   function center(overview = false, animated = true) {
     if (!stage || !behavior) return
@@ -93,13 +102,14 @@
               class:related={edge.link.from === focus || edge.link.to === focus} />
           {/each}
         </svg>
-        {#each [...graph.nodes.values()] as node (node.person.id)}
+        {#each [...graph.nodes.values()] as node, i (node.person.id)}
           {@const p = node.person}
           <button class="node" class:chosen={p.id === focus}
-            style:left={node.x + 'px'} style:top={node.y + 'px'} title={p.profile.name}
+            style:left={node.x + 'px'} style:top={node.y + 'px'} title={p.profile.name + '\n' + subtitle(p.id)}
+            aria-describedby={'family-relation-' + i}
             aria-label={'Center on ' + p.profile.name} onclick={() => choose(p.id)}>
             <Avatar name={p.profile.name} />
-            <span><b>{p.profile.name}</b><small>{p.profile.occupation || p.profile.place || (p.id === session.myId ? 'You' : '')}</small></span>
+            <span><b>{p.profile.name}</b><small id={'family-relation-' + i}>{subtitle(p.id)}</small></span>
           </button>
         {/each}
       </div>
@@ -119,31 +129,42 @@
   {#if current}
     {@const person = current}
     {@const p = current.profile}
+    {@const contactId = session.contacts?.[focus]?.id}
     <aside aria-label="Family member">
       <Avatar name={p.name} size={58} />
       <h2>{p.name}</h2>
+      <p class="relationship">{subtitle(focus)}</p>
       {#if p.occupation}<strong>{p.occupation}</strong>{/if}
-      {#if p.place}<p>{p.place}</p>{/if}
+      {#if p.place || p.subregion}<p>{[p.subregion,p.place].filter(Boolean).join(', ')}</p>{/if}
       {#if p.about}<p>{p.about}</p>{/if}
       <div class="actions">
         {#if session.features?.contactDetails}
           {#if p.whatsApp}<a href={'https://wa.me/' + p.whatsApp.slice(1)} target="_blank" rel="noreferrer">WhatsApp</a>{/if}
           {#if p.messenger}<a href={'https://m.me/' + p.messenger} target="_blank" rel="noreferrer">Messenger</a>{/if}
-          {#if !session.preview}<a download={p.name + '.vcf'} href={contactCard(person)}>Save contact</a>{/if}
+          {#if !session.preview && !session.admin && focus !== session.myId}
+            <a download={p.name + '.vcf'} href={contactCard(person)}>Save contact</a>
+          {/if}
         {/if}
-        {#if session.admin || (session.features?.profile && focus === session.myId)}
+        {#if session.admin || (session.manager && session.roles?.[focus] !== 'admin') || (session.features?.profile && focus === session.myId)}
           <button onclick={() => edit(person)}><Icon name="edit" size={14} />Edit profile</button>
         {/if}
-        {#if session.admin}<button onclick={() => addContact(person)}><Icon name="plus" size={15} />Add to contacts</button>{/if}
+        {#if session.admin && session.contacts && focus !== session.myId}
+          {#if contactId}
+            <button onclick={() => oncontact(contactId)}><Icon name="right" size={15} />Go to contact</button>
+          {:else}
+            <button onclick={() => addContact(person)}><Icon name="plus" size={15} />Add to contacts</button>
+          {/if}
+        {/if}
       </div>
       <h3>Connections</h3>
       {#each connections as link}
         {@const other = link.from === focus ? link.to : link.from}
-        {@const kind = link.parent && link.from === focus ? (link.blood ? 'child' : 'adopted-child') : link.kind}
+        {@const kind = relativeKind(link, focus)}
         <button class="connection" onclick={() => choose(other)}>
           <i class:blood={link.blood}></i>
           <Avatar name={people.get(other)?.profile.name ?? ''} size={32} />
-          <span>{people.get(other)?.profile.name}<small>{relations[kind]}</small></span>
+          <span>{people.get(other)?.profile.name}<small>{relationshipLabel(kind,
+            people.get(other)?.profile.gender ?? session.contacts?.[other]?.gender)}</small></span>
           <Icon name="right" size={16} />
         </button>
       {:else}<p>No connections recorded yet.</p>{/each}
@@ -172,11 +193,15 @@
   path { stroke:var(--chosen-family); fill:none; stroke-width:2; stroke-linejoin:round; stroke-dasharray:7 4; opacity:.7 }
   path.related { stroke-width:3; opacity:1 }
   path.blood { stroke:var(--blood-family); stroke-dasharray:none }
-  .node { justify-content:start; position:absolute; width:186px; height:76px; padding:10px; transform:translate(-50%,-50%);
+  .node { justify-content:start; position:absolute; width:194px; height:84px; padding:9px; transform:translate(-50%,-50%);
     border-radius:14px; background:var(--panel-raised); color:var(--text); text-align:left; box-shadow:0 4px 15px #0001 }
   .node:hover { background:var(--hover); border-color:var(--accent) }
   .node.chosen { border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-soft) }
   .node span:last-child { min-width:0 }
+  .node small { line-height:1.25; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical;
+    -webkit-line-clamp:2; line-clamp:2; overflow-wrap:anywhere }
+  .node.chosen small, aside .relationship { color:var(--family-ink); font-weight:650 }
+  aside .relationship { margin:0 0 12px; line-height:1.4 }
   .node b { font-weight:700; font-size:13px; display:-webkit-box; line-clamp:2; -webkit-line-clamp:2; -webkit-box-orient:vertical;
     line-height:1.35; overflow:hidden; overflow-wrap:anywhere }
   .map-actions { position:absolute; top:12px; left:12px; flex-wrap:wrap; gap:5px }

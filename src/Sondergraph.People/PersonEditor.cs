@@ -34,6 +34,32 @@ public sealed class PersonEditor
     public Result SetTier(string personId, ContactTier tier) =>
         Mutate(personId, person => person with { Tier = tier });
 
+    /// <summary>Records a cousin on the specified side of the person's family without synthesizing ancestors.</summary>
+    public Result SetCousin(string personId, string cousinId, bool maternal, bool remove, MergeLog merges)
+    {
+        ArgumentNullException.ThrowIfNull(merges);
+        var loaded = _store.ListAll(out _);
+        if (!loaded.IsOk) return Result.Fail(loaded.Code, loaded.Message, loaded.Hint);
+        var people = loaded.ValueOrThrow();
+        var current = people.FirstOrDefault(p => p.Id == personId);
+        if (personId == cousinId || current is not { IsPerson: true, NotAContact: false } ||
+            !people.Any(p => p.Id == cousinId && p.IsPerson && !p.NotAContact))
+            return Result.Fail(ErrorCode.Unknown, "Choose two different people in this workspace.");
+
+        bool IsCousin(string id) => (merges.FindAbsorbing(id)?.SurvivorId ?? id) == cousinId;
+        var same = maternal ? current.MaternalCousins : current.PaternalCousins;
+        var opposite = maternal ? current.PaternalCousins : current.MaternalCousins;
+        if (!remove && opposite.Any(IsCousin))
+            return Result.Fail(ErrorCode.Unknown, "Unlink the existing cousin relationship before changing sides.");
+        var linked = same.Any(IsCousin);
+        if ((linked && !remove) || (!linked && remove)) return Result.Ok();
+        var updated = same.Where(id => !IsCousin(id)).ToList();
+        if (!remove) updated.Add(cousinId);
+        return Mutate(personId, p => maternal
+            ? p with { MaternalCousins = updated }
+            : p with { PaternalCousins = updated });
+    }
+
     /// <summary>Edits a parent link without creating a loop in the family tree.</summary>
     public Result SetParent(string childId, string parentId, bool remove, MergeLog merges)
     {
@@ -467,6 +493,20 @@ public sealed class PersonEditor
 
             return person with { Accounts = accounts, Sources = sources };
         });
+    }
+
+    /// <summary>Remove just the selected entry, retaining a refresh exclusion for this person.</summary>
+    public Result RemovePhone(string personId, string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone))
+            return Result.Fail(ErrorCode.Unknown, "Choose a phone number to remove.");
+
+        return Mutate(personId, person => !person.Phones.Contains(phone, StringComparer.Ordinal)
+            ? person : person with
+            {
+                Phones = person.Phones.Where(p => p != phone).ToList(),
+                RemovedPhones = person.RemovedPhones.Append(Person.PhoneFingerprint(phone)).Distinct(StringComparer.Ordinal).ToList(),
+            });
     }
 
     /// <summary>Removes an account by platform and handle.</summary>

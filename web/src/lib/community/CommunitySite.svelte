@@ -5,13 +5,14 @@
 
   // Mount the private workspace only on an explicit admin action. Leaving it
   // discards its contact list, selected person and search state.
-  let workspace = $state(false)
+  let owner = $state('')
+  let initialPersonId = $state<string>()
   let firstVisit = $state(true)
   let initialContact = $state<FamilyContact>()
 </script>
 
-{#if workspace}
-  <App onfamily={(contact) => { initialContact=contact; firstVisit = false; workspace = false }} />
+{#if owner}
+  <App {owner} {initialPersonId} onfamily={(contact) => { initialContact=contact; firstVisit = false; owner = '' }} />
 {:else}
-  <Community {firstVisit} {initialContact} onworkspace={() => (workspace = true)} />
+  <Community {firstVisit} {initialContact} onworkspace={(name,id) => { initialPersonId=id; owner=name }} />
 {/if}

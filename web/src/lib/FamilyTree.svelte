@@ -2,12 +2,14 @@
   import { api, type NetworkPerson } from './api'
   import Avatar from './Avatar.svelte'
   import Icon from './Icon.svelte'
+  import { cousins, cousinDescription, placePeers, uniqueCousinEdges, type CousinKind } from './cousins'
 
   let { people, onselect, reload }: {
     people: NetworkPerson[]
     onselect: (id: string) => void
     reload: () => Promise<void>
   } = $props()
+  let relation = $state<'parent' | CousinKind>('parent')
   let parent = $state('')
   let child = $state('')
   let busy = $state(false)
@@ -16,6 +18,14 @@
   const byId = $derived(new Map(members.map(p => [p.id, p])))
   const links = $derived(members.flatMap(child => child.parents
     .filter(id => byId.has(id)).map(id => ({ parent: byId.get(id)!, child }))))
+
+  const cousinLinks = $derived(members.flatMap(person => [
+    ...(person.maternalCousins ?? []).map(from => ({from,to:person.id,kind:'maternal-cousin' as const})),
+    ...(person.paternalCousins ?? []).map(from => ({from,to:person.id,kind:'paternal-cousin' as const})),
+  ]).filter(l => byId.has(l.from)))
+  const count = $derived(links.length + cousinLinks.length)
+  const duplicate = $derived(relation === 'parent' ? byId.get(child)?.parents.includes(parent) :
+    cousinLinks.some(l => l.from === parent && l.to === child))
 
   // Topological layers allow several parents and shared ancestors without duplicating nodes.
   const tree = $derived.by(() => {
@@ -43,22 +53,30 @@
       }
       queue = next
     }
+    const ranks = new Map<string,number>()
+    rows.forEach((row,level) => row.forEach(id => ranks.set(id,level)))
+    const cycle = ranks.size < remaining.size
+    placePeers(ranks,cousinLinks)
+    for (const [id,level] of ranks) {
+      if (!remaining.has(id)) (rows[level] ??= []).push(id)
+    }
     const width = Math.max(1, ...rows.map(row => row.length)) * 182 + 24
     const nodes = new Map<string, { x: number; y: number; person: NetworkPerson }>()
     rows.forEach((row, i) => row.forEach((id, j) => {
       nodes.set(id, { x: width / 2 + (j - (row.length - 1) / 2) * 182,
         y: 54 + i * 118, person: byId.get(id)! })
     }))
-    return { width, height: rows.length * 118, nodes, cycle: nodes.size < remaining.size }
+    return { width, height: rows.length * 118, nodes, cycle }
   })
   const unlinked = $derived(members.filter(p => !tree.nodes.has(p.id)
     && (p.isMe || p.tier === 'family' || p.tier === 'extended-family' || members.length <= 16)))
 
-  async function save(from: string, to: string, remove = false) {
+  async function save(from: string, to: string, remove = false, kind:'parent' | CousinKind = 'parent') {
     busy = true
     error = ''
     try {
-      await api.setParent(from, to, remove)
+      if (kind === 'parent') await api.setParent(from, to, remove)
+      else await api.setCousin(from, to, kind, remove)
       if (!remove) child = ''
       await reload()
     } catch (e) {
@@ -70,20 +88,29 @@
 </script>
 
 <div class="link-editor">
-  <label>Parent
-    <select aria-label="Parent" bind:value={parent} disabled={busy}>
-      <option value="">Choose parent</option>
+  <label>Link type
+    <select aria-label="Link type" bind:value={relation} disabled={busy}>
+      <option value="parent">Parent and child</option>
+      {#each Object.entries(cousins) as [kind,label]}<option value={kind}>{label}</option>{/each}
+    </select>
+  </label>
+  <label>{relation === 'parent' ? 'Parent' : 'Cousin'}
+    <select aria-label={relation === 'parent' ? 'Parent' : 'Cousin'} bind:value={parent} disabled={busy}>
+      <option value="">{relation === 'parent' ? 'Choose parent' : 'Choose cousin'}</option>
       {#each members as p}<option value={p.id}>{p.name}{p.isMe ? ' (you)' : ''}</option>{/each}
     </select>
   </label>
-  <label>Child
-    <select aria-label="Child" bind:value={child} disabled={busy}>
-      <option value="">Choose child</option>
+  <label>{relation === 'parent' ? 'Child' : 'Related to'}
+    <select aria-label={relation === 'parent' ? 'Child' : 'Related to'} bind:value={child} disabled={busy}>
+      <option value="">{relation === 'parent' ? 'Choose child' : 'Choose person'}</option>
       {#each members as p}<option value={p.id} disabled={p.id === parent}>{p.name}</option>{/each}
     </select>
   </label>
-  <button class="primary" disabled={busy || !byId.has(parent) || !byId.has(child) || parent === child || byId.get(child)?.parents.includes(parent)}
-    onclick={() => save(parent, child)}><Icon name="link" size={16} />Link parent and child</button>
+  <button class="primary" disabled={busy || !byId.has(parent) || !byId.has(child) || parent === child || duplicate}
+    onclick={() => save(parent, child, false, relation)}><Icon name="link" size={16} />{relation === 'parent' ? 'Link parent and child' : 'Link cousins'}</button>
+  {#if relation !== 'parent' && byId.has(parent) && byId.has(child)}
+    <small>{cousinDescription(relation,byId.get(parent)!.name,byId.get(child)!.name)}</small>
+  {/if}
 </div>
 {#if error}<p class="note-error" role="alert">{error}</p>{/if}
 {#if tree.cycle}<p role="alert">Some relationships form a loop. Remove the incorrect link below.</p>{/if}
@@ -97,6 +124,14 @@
           {#if a && b}
             <path d={'M' + a.x + ' ' + a.y + ' V' + (a.y + 59) + ' H' + b.x + ' V' + b.y}
               fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
+          {/if}
+        {/each}
+        {#each uniqueCousinEdges(cousinLinks) as link}
+          {@const a = tree.nodes.get(link.from)}
+          {@const b = tree.nodes.get(link.to)}
+          {#if a && b}
+            {@const mid = a.y === b.y ? a.y - 60 : (a.y + b.y) / 2}
+            <path d={`M${a.x} ${a.y} C${a.x} ${mid} ${b.x} ${mid} ${b.x} ${b.y}`} fill="none" stroke="var(--danger)" stroke-width="2" />
           {/if}
         {/each}
       </svg>
@@ -113,12 +148,18 @@
   <div class="graph-empty">
     <Icon name="tree" size={34} />
     <h2>Start your family tree</h2>
-    <p class="muted">Choose a parent and child above to connect them. Marking someone as family doesn’t add a link.</p>
+    <p class="muted">Choose a parent and child or link cousins directly without adding their parents.</p>
   </div>
 {/if}
-{#if links.length}
+{#if count}
   <details>
-    <summary>Manage {links.length} family {links.length === 1 ? 'link' : 'links'}</summary>
+    <summary>Manage {count} family {count === 1 ? 'link' : 'links'}</summary>
+    {#each cousinLinks as link}
+      <div class="row">
+        <span>{cousinDescription(link.kind,byId.get(link.from)!.name,byId.get(link.to)!.name)}</span>
+        <button disabled={busy} onclick={() => save(link.from,link.to,true,link.kind)}>Unlink</button>
+      </div>
+    {/each}
     {#each links as link}
       <div class="row">
         <span>{link.parent.name} is a parent of {link.child.name}</span>

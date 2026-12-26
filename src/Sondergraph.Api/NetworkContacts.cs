@@ -15,11 +15,15 @@ public static partial class SondergraphEndpoints
         if (!merges.IsOk) return Problem(merges.Code, merges.Message, merges.Hint);
         var gazetteer = places.ValueOrThrow();
         var log = merges.ValueOrThrow();
+        IEnumerable<string> Cousins(string personId, IReadOnlyList<string> ids) =>
+            ids.Select(id => log.FindAbsorbing(id)?.SurvivorId ?? id).Where(id => id != personId).Distinct();
         return Results.Ok(people.Select(person => new
         {
             person.Id, person.Name, person.IsPerson, person.IsMe,
             tier = PersonDocument.TierToWire(person.Tier),
             parents = person.Parents.Select(id => log.FindAbsorbing(id)?.SurvivorId ?? id).Distinct(),
+            maternalCousins = Cousins(person.Id, person.MaternalCousins),
+            paternalCousins = Cousins(person.Id, person.PaternalCousins),
             locations = person.Locations.Select(location => new
             {
                 location.Place,
@@ -30,6 +34,21 @@ public static partial class SondergraphEndpoints
     }
 
     private sealed record ParentRequest(string ChildId, string ParentId, bool Remove);
+
+    private sealed record CousinRequest(string PersonId, string CousinId, string Kind, bool Remove);
+
+    private static IResult SetCousin(WorkspaceProvider provider, CousinRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.PersonId) || string.IsNullOrWhiteSpace(request.CousinId)
+            || request.Kind is not ("maternal-cousin" or "paternal-cousin"))
+            return Results.BadRequest(new { error = "Choose two people and a side of the family." });
+        var workspace = provider.Resolve().ValueOrThrow();
+        var merges = MergeLog.Load(workspace.Root);
+        if (!merges.IsOk) return Problem(merges.Code, merges.Message, merges.Hint);
+        var result = new PersonEditor(new PersonStore(workspace)).SetCousin(request.PersonId, request.CousinId,
+            request.Kind == "maternal-cousin", request.Remove, merges.ValueOrThrow());
+        return result.IsOk ? Results.Ok(new { saved = true }) : Results.BadRequest(new { error = result.Message });
+    }
 
     private static IResult SetParent(WorkspaceProvider provider, ParentRequest request)
     {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { api, ApiError, type Health, type PersonDetail, type PersonSummary, type Stats } from './lib/api'
   import { people as peopleLabel, platformHue, platformLabel, resolvePlatform, SOURCES, TIERS, tierHue } from './lib/format'
   import Avatar from './lib/Avatar.svelte'
@@ -6,6 +7,7 @@
   import StatsStrip from './lib/StatsStrip.svelte'
   import AddPerson from './lib/AddPerson.svelte'
   import SetupBack from './lib/SetupBack.svelte'
+  import WorkspaceExit from './lib/WorkspaceExit.svelte'
   import RefreshContacts from './lib/RefreshContacts.svelte'
   import StartGuide from './lib/StartGuide.svelte'
   import PersonPanel from './lib/PersonPanel.svelte'
@@ -19,10 +21,20 @@
   import Appearance from './lib/Appearance.svelte'
   import { loadAppearance } from './lib/defaultSettings'
 
-  let { onfamily }: { onfamily?: (contact?:FamilyContact) => void } = $props()
+  let { onfamily, initialPersonId, owner }: {
+    onfamily?: (contact?:FamilyContact) => void; initialPersonId?:string; owner?:string
+  } = $props()
+  onMount(() => { if (initialPersonId) void selectPerson(initialPersonId) })
+  function openContact(id:string) {
+    initialContact = undefined
+    page = 'Contacts'
+    clearFilters()
+    loadShell()
+    void selectPerson(id)
+  }
   let initialContact = $state<FamilyContact>()
   function addToFamily(person:PersonDetail) {
-    const contact={name:person.name, phones:[...person.phones]}
+    const contact={id:person.id, name:person.name, phones:[...person.phones], gender:person.genderInferred ? null : person.gender}
     if (onfamily) return onfamily(contact)
     initialContact=contact
     page='Family community'
@@ -373,32 +385,38 @@
         <span class="workspace-label">On this device</span>
       {:else if onfamily}
         <div class="server">
-          <span class="workspace-label">Private workspace</span>
+          <span class="workspace-owner">{owner}<small>Administrator</small></span>
           <button onclick={signOutFamily}>Sign out</button>
         </div>
-      {:else if health?.hosted}
-        <form class="server" method="post" action="/logout">
-          <span class="workspace-label">server</span>
-          <strong>{location.host}</strong>
-          <button type="submit">Sign out</button>
-        </form>
-      {:else if health}
-        <WorkspacePicker
-          current={health.workspace.ok ? health.workspace.root : null}
-          onswitched={() => { void loadAppearance(); reloadAll() }}
-        />
+      {:else}
+        <div class="workspace-actions">
+          {#if health?.hosted}
+            <form class="server" method="post" action="/logout">
+              <span class="workspace-label">server</span>
+              <strong>{location.host}</strong>
+              <button type="submit">Sign out</button>
+            </form>
+          {:else if health}
+            <WorkspacePicker
+              current={health.workspace.ok ? health.workspace.root : null}
+              onswitched={() => { void loadAppearance(); reloadAll() }}
+            />
+          {/if}
+          <WorkspaceExit />
+        </div>
       {/if}
     {:else if health?.workspace.ok}
       <span class="workspace-info" title={health.workspace.root ?? ''}>
         <Icon name="folder" size={17} />
-        <span>{onfamily ? 'Private workspace' : health.hosted ? location.host : health.workspace.root?.split(/[\\/]/).filter(Boolean).at(-1)}</span>
+        {#if owner}<span class="workspace-owner">{owner}<small>Administrator</small></span>
+        {:else}<span>{health.hosted ? location.host : health.workspace.root?.split(/[\\/]/).filter(Boolean).at(-1)}</span>{/if}
       </span>
     {/if}
   </div>
 </div>
 
 {#if page === 'Family community'}
-  <Community {initialContact} onhome={() => navigate('Contacts')} />
+  <Community {initialContact} onhome={() => navigate('Contacts')} oncontact={openContact} />
 {:else if page === 'Party planner'}
   <PartyView onclose={() => navigate('Contacts')} />
 {:else if page === 'Network'}
@@ -414,7 +432,7 @@
 <main class="app">
   <header class="page-head">
     <div class="workspace-heading">
-      <SetupBack onhome={onfamily ? () => onfamily?.() : undefined} label="Back to family community" />
+      {#if onfamily}<SetupBack onhome={() => onfamily?.()} label="Back to family community" />{/if}
       <h1>Contacts</h1>
     </div>
     {#if health?.workspace.ok}

@@ -24,7 +24,7 @@
   text-transform: uppercase;
   color: var(--family-ink);
 }
-.family-account, .family-row, .manage-heading {
+.manage-actions, .family-row, .manage-heading {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -33,11 +33,7 @@
 }
 .family-row { justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--rule); }
 .family-row:last-child { border-bottom: none; }
-.family-account { font-size: 13px; font-weight: 700; }
-.family-account button { margin-left: 8px; }
-.page-head .family-account { margin-left: auto; max-width:100%; justify-content:flex-end; }
-.family-account .identity { max-width:min(32ch, 50vw); line-height:1.4; }
-.family-account .identity small { color:var(--family-ink); font-weight:650; }
+.manage-actions { font-size:13px; font-weight:700 }
 .community .family-pair datalist { display:none; }
 .community .private-workspace { margin-left: auto; color: var(--family-ink); }
 .community a { color: var(--family-ink); }
@@ -77,5 +73,5 @@
   .manage-columns { grid-template-columns: minmax(0, 1fr); }
   .community .view-tabs { justify-content: start; column-gap: 16px; }
   .community .private-workspace { margin-left: 0; }
-  .family-account { gap: 8px; }
+  .manage-actions { gap: 8px; }
 }

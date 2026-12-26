@@ -45,7 +45,8 @@ storage directory, and one running instance. The administrator gets a new privat
 workspace on this server. Keep existing desktop data and personal-server volumes
 separate. No existing contacts are uploaded or synchronized automatically.
 
-- For an existing private tree, choose **Settings → Download family configuration**.
+- For an existing private tree, open your name in the top bar and choose
+  **Settings → Download family configuration**.
   The export contains profiles and connections, including any shared contact details.
   Store it privately. It excludes login data, pending requests and referrals.
 - For a fresh tree, copy [community.example.json](community.example.json) to
@@ -99,13 +100,13 @@ presets use local names and spellings drawn from the
 and [Burlington Hydro service map](https://www.rds.oeb.ca/CMWebDrawer/Record/895497/File/document#page=72).
 A profile stores the city in `place` and its village or neighbourhood in `subregion`.
 
-Under **History**, choose **Add city history**, enter the city and story,
-then **Publish history**. Each page supports 6,000 characters of plain text with
-paragraph breaks. Approved members with tree access can read published pages.
-**Edit history** updates a page or removes it after confirmation. An optional
-`history` object in the initial seed maps city names to stories. Once the tree
-exists, the saved pages take precedence. Downloading a seed includes both the
-current stories and the subregion list.
+Under **Wiki**, choose **Add wiki page**, enter the city and page content,
+then **Publish page**. A page for Vasai is titled **Vasai Wiki**. Each page
+supports 6,000 characters of plain text with paragraph breaks. Approved members
+with tree access can read published pages. **Edit page** lets you update a
+page or remove it after confirmation. The existing `history` field in the
+initial seed maps city names to wiki content. Once the tree exists, saved pages
+take precedence. Downloading a seed includes the pages and the subregion list.
 
 ### Choose the landing page and member access
 
@@ -148,14 +149,15 @@ enabled and turn off the other four flags.
 
 ### Delegate community management
 
-The signed-in name appears in the top right. Administrators and trusted advisors
+Open your name in the top navigation for **Settings**, profile editing or sign-out
+when available. Administrators and trusted advisors
 also see their role. In **Manage → Membership**, select an approved member and
 choose **Make trusted advisor**. Use **Return to member** to revoke access.
 The server checks the current role on every request.
 
 - **Members** receive the configured features and can edit only their own profile.
 - **Trusted advisors** can approve and decline applications, add or edit relatives,
-  connect people, import a vCard from their own device and publish history.
+  connect people, import a vCard from their own device and publish wiki pages.
   They can remove a member or unclaimed profile they created less than 24 hours
   ago. Approval counts as creation for new profiles. Claiming or editing an
   existing profile preserves its creator and original timestamp. Advisors cannot

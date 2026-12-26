@@ -122,7 +122,7 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     }
     if (key==='history') {
       const city=data.city.trim(), text=data.text.trim()
-      if (!city || city.length>100 || text.length>6000) return reject('Check the city name and history length.')
+      if (!city || city.length>100 || text.length>6000) return reject('Check the city name and wiki page length.')
       const pages = new Map(Object.entries(family.history ?? {}))
       if (text) pages.set(city,text)
       else pages.delete(city)

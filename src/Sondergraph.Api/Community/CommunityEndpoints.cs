@@ -110,7 +110,7 @@ internal static class CommunityEndpoints
         var city = Profile.Text(request.City, 100);
         var text = request.Text?.Trim() ?? "";
         if (city.Length == 0 || text.Length > 6000)
-            throw new CommunityError("Enter a city and up to 6000 characters of history.");
+            throw new CommunityError("Enter a city and up to 6000 characters of wiki content.");
         var pages = session.Data.History;
         var key = pages.Keys.FirstOrDefault(k => string.Equals(k, city, StringComparison.OrdinalIgnoreCase)) ?? city;
         if (text.Length == 0) pages.Remove(key);

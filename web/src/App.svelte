@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, type Snippet } from 'svelte'
+  import Brand from './lib/Brand.svelte'
+  import AccountMenu from './lib/community/AccountMenu.svelte'
   import { api, ApiError, type Health, type PersonDetail, type PersonSummary, type Stats } from './lib/api'
   import { people as peopleLabel, platformHue, platformLabel, resolvePlatform, SOURCES, TIERS, tierHue } from './lib/format'
   import Avatar from './lib/Avatar.svelte'
@@ -22,7 +24,7 @@
   import { loadAppearance } from './lib/defaultSettings'
 
   let { onfamily, initialPersonId, owner }: {
-    onfamily?: (contact?:FamilyContact) => void; initialPersonId?:string; owner?:string
+    onfamily?: (contact?:FamilyContact, settings?:boolean) => void; initialPersonId?:string; owner?:string
   } = $props()
   onMount(() => { if (initialPersonId) void selectPerson(initialPersonId) })
   function openContact(id:string) {
@@ -357,18 +359,10 @@
   />
 {/if}
 
+{#snippet masthead(account?:Snippet)}
 <div class="masthead">
   <div class="mast-inner">
-    <div class="brand">
-      <svg viewBox="0 0 40 40" fill="none" width="34" height="34" aria-hidden="true">
-        <g stroke="currentColor" stroke-width="3.6">
-          <ellipse cx="20" cy="20" rx="8.5" ry="17.5" transform="rotate(45 20 20)"/>
-          <ellipse cx="20" cy="20" rx="8.5" ry="17.5" transform="rotate(-45 20 20)"/>
-        </g>
-        <circle cx="20" cy="20" r="3.5" fill="currentColor"/>
-      </svg>
-      sondergraph
-    </div>
+    <Brand />
     {#if !health || health.workspace.ok}
       <nav aria-label="Main">
         {#each pages as item}
@@ -380,14 +374,13 @@
         {/each}
       </nav>
     {/if}
-    {#if page === 'Contacts'}
+    {#if account}
+      {@render account()}
+    {:else if owner && onfamily}
+      <AccountMenu name={owner} role="Administrator" onsettings={() => onfamily?.(undefined,true)} onlogout={signOutFamily} />
+    {:else if page === 'Contacts'}
       {#if onDevice}
         <span class="workspace-label">On this device</span>
-      {:else if onfamily}
-        <div class="server">
-          <span class="workspace-owner">{owner}<small>Administrator</small></span>
-          <button onclick={signOutFamily}>Sign out</button>
-        </div>
       {:else}
         <div class="workspace-actions">
           {#if health?.hosted}
@@ -408,15 +401,17 @@
     {:else if health?.workspace.ok}
       <span class="workspace-info" title={health.workspace.root ?? ''}>
         <Icon name="folder" size={17} />
-        {#if owner}<span class="workspace-owner">{owner}<small>Administrator</small></span>
-        {:else}<span>{health.hosted ? location.host : health.workspace.root?.split(/[\\/]/).filter(Boolean).at(-1)}</span>{/if}
+        <span>{health.hosted ? location.host : health.workspace.root?.split(/[\\/]/).filter(Boolean).at(-1)}</span>
       </span>
     {/if}
   </div>
 </div>
 
+{/snippet}
+
+{#if page !== 'Family community'}{@render masthead()}{/if}
 {#if page === 'Family community'}
-  <Community {initialContact} onhome={() => navigate('Contacts')} oncontact={openContact} />
+  <Community {masthead} {initialContact} onhome={() => navigate('Contacts')} oncontact={openContact} />
 {:else if page === 'Party planner'}
   <PartyView onclose={() => navigate('Contacts')} />
 {:else if page === 'Network'}
@@ -448,7 +443,7 @@
         <button aria-haspopup="dialog" onclick={() => (showRefresh = true)}>
           <Icon name="refresh" size={16} />Refresh contacts
         </button>
-        <Appearance />
+        {#if !owner}<Appearance />{/if}
         <button class="help-action" aria-haspopup="dialog" aria-label="Help" title="Help" onclick={() => guide = 'help'}>
           <Icon name="help" size={18} />
         </button>

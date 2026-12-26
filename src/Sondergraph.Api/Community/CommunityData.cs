@@ -91,7 +91,7 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
             || entry.Key.Length > 100 || entry.Value is null || entry.Value.Any(v => string.IsNullOrWhiteSpace(v) || v.Length > 100))
             || config.History is null || config.History.Any(entry => string.IsNullOrWhiteSpace(entry.Key)
                 || entry.Key.Length > 100 || string.IsNullOrWhiteSpace(entry.Value) || entry.Value.Length > 6000))
-            throw new InvalidDataException("Use city names with subregion lists and history text up to 6000 characters.");
+            throw new InvalidDataException("Use city names with subregion lists and wiki content up to 6000 characters.");
         return config;
     }
 

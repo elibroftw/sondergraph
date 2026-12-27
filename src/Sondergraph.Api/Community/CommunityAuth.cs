@@ -267,7 +267,7 @@ internal static class CommunityAuth
             else if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()
                 is { IsReadOnly: false } size)
             {
-                size.MaxRequestBodySize = 16384;
+                size.MaxRequestBodySize = http.GetEndpoint()?.Metadata.GetMetadata<CommunityBodyLimit>()?.Bytes ?? 16384;
             }
             await next(http);
         });

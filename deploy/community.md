@@ -7,6 +7,11 @@ person. **Ancestors** follows parents and adoptive parents. Red solid lines show
 connections. Teal dashed lines show other relationships. **Everyone** restores the
 whole tree. **Fit tree** shows the overview and **Find me** returns to your card.
 
+Select a person to highlight the connections from you to them. The names below
+the tree trace the route in order. Select **Path only** to fit the route on screen,
+including relatives outside the current ancestor view. **Find me** clears the
+highlight. If no connection is recorded, the profile shows **Relationship unknown**.
+
 Card subtitles describe each person relative to the signed-in member. Selecting
 your mother's sister shows **Mother's Sister**. Her children appear as **Daughter**,
 **Son** or **Child** in her connections. Select a child to see **Cousin (Mother's
@@ -283,6 +288,105 @@ until the founder signs in.
    Subsequent logins require the password and WhatsApp code together. Facebook alone
    will no longer open that account. There is no password-only fallback or automated
    account recovery. Confirm members can retain access to their numbers first.
+
+## Shared milestones
+
+Select either person in the tree and choose **Milestones → Add**. In **Manage**,
+the calendar button next to a connection fills in both people. Administrators
+and trusted advisors can add, change or delete events. All approved members with
+tree access can read the timeline. Milestones are shared family information.
+Use encrypted ancestor notes for private stories intended only for descendants.
+
+Choose **Marriage**, **Engagement**, **Anniversary**, **First meeting**, **Reunion**,
+**Adoption** or **Other** for a custom title. Enter as much of the date as you know.
+Include a venue or town, up to 3000 characters of story, and up to six labeled
+HTTP or HTTPS links to recordings, albums or documents. Files stay on the linked
+site. Give your family access there and avoid links containing private access
+tokens. Opening a link sends the visitor to the external site.
+
+The event appears on both profiles in chronological order. Select the other
+person’s name to move to their profile. Editing or deleting from either side
+updates both. Recording a historical event does not add a present-day family
+connection or grant access to encrypted notes. Removing a connection keeps
+the history. Removing a person also removes their shared milestones.
+
+A downloaded family configuration includes shared milestones. A new site can
+also seed a `milestones` array using the IDs in `people`. Dates accept
+`YYYY`, `YYYY-MM` or `YYYY-MM-DD` and can be omitted.
+
+```json
+{
+  "milestones": [
+    {
+      "firstId": "alex",
+      "secondId": "sam",
+      "title": "Marriage",
+      "date": "1987-05",
+      "place": "Vasai",
+      "story": "The reception was held in the village hall.",
+      "media": [{ "label": "Wedding video", "url": "https://video.example.org/family/wedding" }]
+    }
+  ]
+}
+```
+
+## Encrypted ancestor notes
+
+1. An administrator or trusted advisor can select **Deceased** when adding or
+   editing an unclaimed family profile. Seed profiles also accept `"deceased": true`
+   inside `profile`. A deceased profile cannot be claimed. An account holder
+   cannot be marked deceased while their login is active.
+2. Record the parent or adoptive parent links. The server follows these links
+   across generations for approved members with tree access. Marriage, sibling,
+   cousin and generic blood links alone do not grant access. Administrators and
+   advisors must qualify as descendants too.
+3. Select the ancestor and choose **Encrypted notes**. Create a dedicated key
+   with a strong, unique passphrase of at least 12 characters. You can also
+   import a dedicated, passphrase-protected OpenPGP v4 private key in ASCII armor
+   at first setup. Other readers can see its public identity. Use a key with
+   a working encryption subkey and no planned expiration.
+4. **Encrypt and save** uses enrolled descendants’ public keys. You can write
+   while locked. Enter the notes passphrase on the first read. Subsequent reads
+   unlock automatically in the same open community. Use **Lock notes** before
+   lending someone your device. Leaving the community, reloading, signing out
+   or 15 minutes without interaction with the notes dialog clears the unlocked
+   key. Account passwords, WhatsApp codes and notes passphrases are independent.
+5. Authors can delete their own notes. On a personal desktop or offline mobile
+   document the local owner is the only enrolled reader. Use the hosted family
+   site to share notes across accounts.
+
+### New descendants and changes to the tree
+
+Newly enrolled descendants can read new notes immediately. To make older notes
+available, an existing reader opens and unlocks that ancestor’s notes after
+the new person sets up a key. Their device wraps each existing note’s session
+key for the new reader automatically. The new reader can then reopen the notes.
+If no existing reader can unlock a note, the server cannot grant access to it.
+
+Removing the parent link blocks further requests when no other qualifying path
+remains. It cannot erase previously read or copied material. Correct mistaken
+links before entering sensitive information. Trust the people who can edit the
+tree and approve claims, since they can change who qualifies for future sharing.
+Check the list of enrolled readers in the notes dialog.
+
+### Key handling and backups
+
+The client uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs) to generate
+and protect keys locally, encrypt each note once and [encrypt its session key
+separately for each reader](https://docs.openpgpjs.org/global.html#encryptSessionKey).
+The hosted server stores the encrypted body, recipient envelopes, public keys,
+passphrase-protected private keys and metadata such as author, ancestor and time.
+An authorized account can retrieve only its own protected private key. The
+server supplies the web app, account identities and public keys. Use a trusted
+deployment with HTTPS. The notes do not provide independently verified authorship
+or protection against a malicious server serving modified JavaScript.
+
+Back up the full community storage, including `data/community.json`, or the
+offline mobile document. The downloadable seed configuration excludes keys
+and notes. Under **Settings → Manage notes key**, download the encrypted key
+and keep the passphrase separately. A key file alone does not include the notes.
+Registration is single-use per account. There is no key replacement or forgotten
+passphrase reset. Protect and test your backups before moving or deleting accounts.
 
 ## Operations and testing
 

@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { chromium } from 'playwright-core'
+import { exerciseNotes } from './ancestor-notes.mjs'
 
 const socket = createServer().listen(0, '127.0.0.1')
 await once(socket, 'listening')
@@ -20,6 +21,7 @@ const config = JSON.parse(await readFile('deploy/community.example.json', 'utf8'
 config.publicOrigin = origin
 config.subregions={Vasai:['Chulne','Manickpur','Guru Nanak Nagar']}
 config.people[1].profile.whatsApp='+15550100009'
+config.milestones=[{firstId:'founder',secondId:'parent',title:'Reunion',date:'1995'}]
 for (let i = 0; i < 106; i++) {
   const id = 'relative-' + i
   config.people.push({ id, profile: { name: 'Relative ' + i } })
@@ -124,6 +126,7 @@ try {
   await exit.waitFor()
   assert.equal(await admin.locator('.workspace-heading .setup-back').count(),0)
   assert.deepEqual((await state(admin)).people, [])
+  assert.equal((await state(admin)).milestones,null)
   assert.equal((await post(admin,'referrals')).status(),403)
   assert.equal((await post(admin,'auth/start',{phone})).status(),403)
   assert.equal((await admin.request.post(origin + '/api/community/auth/start',{
@@ -228,6 +231,12 @@ try {
   await field(member,'Find a family member','Robin Sample')
   await member.locator('.results button').click()
   assert.equal(await member.locator('aside .relationship').textContent(),'Parent of a relative by marriage')
+  assert.equal(await member.locator('.stage path.traced.blood').count(),1)
+  assert.equal(await member.locator('.stage path.traced:not(.blood)').count(),1)
+  await click(member,'Path only')
+  assert.equal(await member.locator('.stage .node').count(),3)
+  await fits(member)
+  await click(member,'Show everyone')
   const vcard = await member.getByRole('link',{name:'Save contact'}).getAttribute('href')
   assert.ok(decodeURIComponent(vcard).includes('TEL;TYPE=CELL:+15550100009'))
   assert.ok(!decodeURIComponent(vcard).includes(phone))
@@ -236,6 +245,52 @@ try {
   assert.equal((await post(member,'from-contact',{name:'Should fail',relativeId:'founder',relation:'parent'})).status(),403)
   assert.equal((await post(member,'profile',{id:'founder',profile:{name:'Other'}})).status(),403)
   const chris = (await state(member)).myId
+  await exerciseNotes({admin,member,post,state,field,click,folder,origin,fits})
+  const timeline=p=>p.getByRole('region',{name:'Milestones'})
+  await timeline(admin).getByText('Reunion').waitFor()
+  await click(admin,'Add milestone')
+  const editor=admin.getByRole('dialog',{name:'Add milestone'})
+  await editor.getByLabel('With',{exact:true}).selectOption(chris)
+  await editor.getByLabel('Year',{exact:true}).fill('2024')
+  await editor.getByLabel('Month',{exact:true}).selectOption('02')
+  await editor.getByLabel('Day',{exact:true}).fill('29')
+  await editor.getByLabel('Place',{exact:true}).fill('Vasai')
+  await editor.getByLabel('Story',{exact:true}).fill('A wedding by the sea.')
+  const video='https://video.example.com/watch?v=one&time=6'
+  for (const [number,name,url] of [[1,'Wedding video',video],[2,'Album','https://photos.example.com/wedding']]) {
+    await click(admin,'Add link')
+    await field(admin,'Link '+number,url)
+    await field(admin,'Label '+number,name)
+  }
+  await click(admin,'Save milestone')
+  await editor.waitFor({state:'hidden'})
+  await timeline(admin).getByText('A wedding by the sea.').waitFor()
+  assert.deepEqual(await timeline(admin).locator('time').evaluateAll(els=>els.map(el=>el.dateTime)),['1995','2024-02-29'])
+  await timeline(admin).getByRole('button',{name:'Chris Example'}).click()
+  await timeline(admin).getByText('Marriage',{exact:true}).waitFor()
+  const wedding=(await state(admin)).milestones.find(m=>m.title==='Marriage')
+  assert.equal(wedding.firstId,'founder')
+  assert.equal(wedding.secondId,chris)
+  assert.equal(wedding.media.length,2)
+  await member.reload()
+  const watch=timeline(member).getByRole('link',{name:/Wedding video/})
+  assert.equal(await watch.getAttribute('href'),video)
+  assert.equal(await watch.getAttribute('target'),'_blank')
+  assert.match(await watch.getAttribute('rel'),/noreferrer/)
+  await member.context().route('https://video.example.com/**',r=>r.fulfill({contentType:'text/plain',body:'Test recording'}))
+  const [recording]=await Promise.all([member.waitForEvent('popup'),watch.click()])
+  await recording.getByText('Test recording').waitFor()
+  assert.equal(recording.url(),video)
+  await recording.close()
+  await watch.waitFor()
+  assert.equal(await member.getByRole('button',{name:'Add milestone'}).count(),0)
+  await fits(member)
+  assert.equal((await post(member,'milestone',{item:wedding,remove:true})).status(),403)
+  for (const bad of [{secondId:'founder'},{firstId:'unknown'},{date:'2023-02-29'},{title:''},
+    {media:[{url:'javascript:alert(1)'}]},{media:[{url:'file:///test'}]},{media:[{url:'https://user:pw@example.org/'}]}]) {
+    assert.equal((await post(admin,'milestone',{item:{...wedding,...bad}})).status(),400)
+  }
+  assert.equal((await state(admin)).milestones.length,2)
   assert.equal((await post(member,'role',{id:chris,role:'advisor'})).status(),403)
   assert.equal((await post(member,'history',{city:'Vasai',text:'Denied'})).status(),403)
   assert.equal((await post(admin,'role',{id:'founder',role:'member'})).status(),400)
@@ -246,6 +301,20 @@ try {
   await admin.getByText('Role updated.').waitFor()
   await member.reload()
   await member.locator('.identity').getByText('Trusted advisor').waitFor()
+  await click(member,'Edit milestone Marriage')
+  await member.getByRole('dialog').getByLabel('Story',{exact:true}).fill('A day to remember.')
+  await click(member,'Remove link 2')
+  await click(member,'Save milestone')
+  await timeline(member).getByText('A day to remember.').waitFor()
+  const revised=(await state(admin)).milestones.find(m=>m.id===wedding.id)
+  assert.equal(revised.media.length,1)
+  assert.equal(revised.story,'A day to remember.')
+  await click(member,'Edit milestone Marriage')
+  member.once('dialog',d=>d.accept())
+  await click(member,'Delete milestone')
+  await member.getByRole('dialog').waitFor({state:'hidden'})
+  assert.equal((await state(admin)).milestones.length,1)
+  console.log('Shared marriage timeline, dates, links, access rules and advisor changes passed')
   await fits(member)
   await checkPrivate(member)
   assert.equal((await state(member)).contacts,null)
@@ -487,9 +556,10 @@ try {
   assert.equal(account.people[0].id,account.myId)
   assert.deepEqual(account.links,[])
   assert.equal(account.history,null)
+  assert.equal(account.milestones,null)
   assert.equal(await noTree.getByRole('button',{name:'Tree',exact:true}).count(),0)
   await accountAction(noTree,'Settings')
-  await click(noTree,'Edit my profile')
+  await click(noTree,'Edit profile')
   await click(noTree,'Save profile')
   await noTree.getByText('Profile saved.').waitFor()
   assert.deepEqual(errors,[])

@@ -1,7 +1,7 @@
 import { isCousin } from '../cousins'
 import { genderCode, relationshipLabel, type Link, type Session } from './model'
 
-type Step = { id: string; kind: string; gender: string }
+type Step = { kind: string; gender: string }
 
 // A cousin's side belongs to the person at the "to" end. It need not be
 // the same on the way back. Parent links point from parent to child.
@@ -40,50 +40,77 @@ function describe(path: Step[]) {
   return path.map(label).join("'s ")
 }
 
-// Compute once from the signed-in person's full tree. Moving focus or filtering
-// to ancestors must never change the point of view or hide a connecting path.
-export function familyRelationships(session: Session) {
-  const neighbours = new Map<string, Step[]>()
-  const genders = new Map(session.people.map(p =>
-    [p.id, genderCode(p.profile.gender ?? session.contacts?.[p.id]?.gender)]))
-  for (const link of session.links) {
-    if (!genders.has(link.from) || !genders.has(link.to)) continue
-    for (const viewer of [link.from,link.to]) {
+// Keep the original links for drawing, even when two steps collapse into one
+// word such as "sibling" in a relationship label.
+export function familyPaths(root: string, links: Link[]) {
+  type Hop = { id: string; kind: string; link: Link }
+  const neighbours = new Map<string, Hop[]>()
+  for (const link of links) {
+    for (const viewer of [link.from, link.to]) {
       const id = viewer === link.to ? link.from : link.to
       const steps = neighbours.get(viewer) ?? []
-      steps.push({ id, kind: relativeKind(link,viewer), gender: genders.get(id)! })
-      neighbours.set(viewer,steps)
+      steps.push({ id, kind: relativeKind(link, viewer), link })
+      neighbours.set(viewer, steps)
     }
   }
 
-  const labels = new Map([[session.myId, 'You']])
-  const queue: {id:string; path:Step[]}[] = [{ id:session.myId, path:[] }]
+  const previous = new Map<string, { from: string; kind: string; link: Link }>()
+  const queue = [root]
   // Resolve ancestry before taking shortcuts through a spouse, generic blood
   // link or reverse cousin link. Each pass visits a person at most once.
-  for (const lineageOnly of [true,false]) {
-    for (const {id,path} of queue) {
-      for (const step of neighbours.get(id) ?? []) {
+  for (const lineageOnly of [true, false]) {
+    for (const from of queue) {
+      for (const { id, kind, link } of neighbours.get(from) ?? []) {
+        if (id === root || previous.has(id)) continue
         if (lineageOnly) {
           // Go up to a common ancestor and then down. Going back up through
           // a child would also walk into a co-parent's unrelated branch.
-          if (!['parent','child','sibling'].includes(step.kind)) continue
-          if (step.kind !== 'child' && path.length && path.at(-1)?.kind !== 'parent') continue
+          if (!['parent','child','sibling'].includes(kind)) continue
+          if (kind !== 'child' && from !== root && previous.get(from)?.kind !== 'parent') continue
         }
-        if (labels.has(step.id)) continue
-
-        // A shared biological parent implies siblings even without a sibling edge.
-        // This also handles first cousins connected only through grandparents.
-        const next = step.kind === 'child' && path.at(-1)?.kind === 'parent'
-          ? [...path.slice(0,-1), {...step,kind:'sibling'}]
-          : [...path,step]
-        labels.set(step.id,describe(next))
-        queue.push({id:step.id,path:next})
+        previous.set(id, { from, kind, link })
+        queue.push(id)
       }
     }
   }
-  // Prefer a side recorded explicitly from this viewer's perspective.
-  for (const step of neighbours.get(session.myId) ?? []) {
-    if (isCousin(step.kind)) labels.set(step.id,describe([step]))
+
+  function pathTo(id: string) {
+    if (!previous.has(id)) return null
+    const nodes = [id]
+    const edges = new Set<Link>()
+    while (id !== root) {
+      const step = previous.get(id)!
+      edges.add(step.link)
+      id = step.from
+      nodes.push(id)
+    }
+    return { ids: new Set(nodes.reverse()), edges }
   }
-  return labels
+
+  return { previous, pathTo }
+}
+
+// Compute from the signed-in person's full tree, independent of the current view.
+export function familyRelationships(session: Session) {
+  const genders = new Map(session.people.map(p =>
+    [p.id, genderCode(p.profile.gender ?? session.contacts?.[p.id]?.gender)]))
+  const links = session.links.filter(l => genders.has(l.from) && genders.has(l.to))
+  const { previous, pathTo } = familyPaths(session.myId, links)
+  const labels = new Map([[session.myId, 'You']])
+  const descriptions = new Map<string, Step[]>()
+  for (const [id, { from, kind }] of previous) {
+    const path = descriptions.get(from) ?? []
+    const step = { kind, gender: genders.get(id)! }
+    // A shared parent implies siblings even without a sibling edge.
+    const next = kind === 'child' && path.at(-1)?.kind === 'parent'
+      ? [...path.slice(0,-1), {...step,kind:'sibling'}]
+      : [...path,step]
+    descriptions.set(id, next)
+    labels.set(id, describe(next))
+  }
+  // Prefer a side recorded explicitly from this viewer's perspective.
+  for (const { from, to, kind } of links) {
+    if (to === session.myId && isCousin(kind)) labels.set(from, describe([{kind, gender:genders.get(from)!}]))
+  }
+  return { labels, pathTo }
 }

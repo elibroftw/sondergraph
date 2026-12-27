@@ -13,7 +13,8 @@ internal sealed class CommunityError(string message, int status = 400) : Excepti
 
 internal sealed record Profile(
     string Name, string? Occupation = null, string? Place = null, string? About = null,
-    string? WhatsApp = null, string? Messenger = null, string? Gender = null, string? Subregion = null)
+    string? WhatsApp = null, string? Messenger = null, string? Gender = null, string? Subregion = null,
+    bool Deceased = false)
 {
     internal Profile Clean()
     {
@@ -24,7 +25,7 @@ internal sealed record Profile(
             throw new CommunityError("Enter a Messenger username without the URL.");
         return new Profile(name, Text(Occupation, 120), Text(Place, 100), Text(About, 600),
             string.IsNullOrWhiteSpace(WhatsApp) ? "" : Phone(WhatsApp), handle,
-            Gender is "F" or "M" ? Gender : null, Text(Subregion, 100));
+            Gender is "F" or "M" ? Gender : null, Text(Subregion, 100), Deceased);
     }
 
     internal static string Text(string? value, int limit)
@@ -73,6 +74,7 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
     public MemberFeatures MemberFeatures { get; init; } = MemberFeatures.All;
     public Dictionary<string, string[]> Subregions { get; init; } = [];
     public Dictionary<string, string> History { get; init; } = [];
+    public List<Milestone> Milestones { get; init; } = [];
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     internal static CommunityConfig Load(string path)
@@ -82,7 +84,8 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
             || config.People is not { Count: > 0 } || config.Links is null
             || config.People.Exists(p => p is null || string.IsNullOrWhiteSpace(p.Id) || p.Profile is null)
             || config.Links.Exists(l => l is null)
-            || !config.People.Exists(p => p.Id == config.FounderId)
+            || config.Milestones is null || config.Milestones.Exists(m => m is null)
+            || !config.People.Exists(p => p.Id == config.FounderId && !p.Profile.Deceased)
             || config.People.DistinctBy(p => p.Id).Count() != config.People.Count)
             throw new InvalidDataException("Invalid community metadata, founder or seed people.");
         if (config.MemberFeatures is null || config.DefaultPage is not ("tree" or "referrals" or "settings"))
@@ -111,11 +114,14 @@ internal sealed class CommunityData
     public List<Relative> People { get; set; } = [];
     public Dictionary<string, string> PrivateContacts { get; set; } = [];
     public Dictionary<string, string> History { get; set; } = [];
+    public List<Milestone> Milestones { get; set; } = [];
     public List<Connection> Links { get; set; } = [];
     public List<Account> Accounts { get; set; } = [];
     public Dictionary<string, Creation> Creations { get; set; } = [];
     public List<Referral> Referrals { get; set; } = [];
     public List<Application> Queue { get; set; } = [];
+    public Dictionary<string, NoteKey> NoteKeys { get; set; } = [];
+    public List<AncestorNote> AncestorNotes { get; set; } = [];
 
     internal static string NewId() => Guid.NewGuid().ToString("N");
     internal static string Digest(string? phrase) =>
@@ -167,6 +173,8 @@ internal sealed class CommunityData
     internal void Approve(Application entry, string reviewer)
     {
         if (AccountFor(entry.Login) != null) throw new CommunityError("This account already has a profile.");
+        if (entry.Profile.Deceased || (entry.ClaimId != null && Find(entry.ClaimId).Profile.Deceased))
+            throw new CommunityError("A deceased profile cannot be claimed.");
         var id = entry.ClaimId ?? NewId();
         if (entry.ClaimId != null)
         {
@@ -299,6 +307,8 @@ internal sealed class CommunitySession(WorkspaceProvider provider, CommunitySite
             Accounts = [new(config.FounderId, owner)],
         };
         foreach (var edge in config.Links) initial.AddLink(edge);
+        foreach (var item in config.Milestones)
+            initial.Milestones.Add(item.Clean(initial) with { Id = $"seed-{initial.Milestones.Count}" });
         return initial;
     }
 

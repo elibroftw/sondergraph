@@ -3,11 +3,17 @@
   import { select, zoom, zoomIdentity, type ZoomBehavior } from 'd3'
   import Avatar from '../Avatar.svelte'
   import Icon from '../Icon.svelte'
+  import RelationshipPath from '../RelationshipPath.svelte'
   import { isCousin } from '../cousins'
   import { familyRelationships, relativeKind } from './kinship'
   import { ancestorsOf, contactCard, layout, relationshipLabel, type Session, type Person } from './model'
 
-  let { session, focus = $bindable(), edit, addContact, oncontact }: {
+  import Milestones from './Milestones.svelte'
+  import type { Milestone } from './milestones'
+
+  let { session, focus = $bindable(), edit, addContact, oncontact, onnotes, onmilestone }: {
+    onmilestone:(first:string,second?:string,item?:Milestone)=>void
+    onnotes: (person:Person) => void
     oncontact: (id:string) => void
     session: Session
     focus: string
@@ -16,16 +22,24 @@
   } = $props()
 
   let query = $state('')
-  let ancestors = $state(false)
+  type View = 'everyone' | 'ancestors' | 'path'
+  let view = $state<View>('everyone')
   let stage: HTMLDivElement
+  let profilePanel = $state<HTMLElement>()
   let behavior: ZoomBehavior<HTMLDivElement, unknown>
   let transform = $state('translate(0px, 0px)')
   const people = $derived(new Map(session.people.map(p => [p.id, p])))
   const current = $derived(people.get(focus))
+  const ancestors = $derived(ancestorsOf(session.myId, session.links))
   const relationships = $derived(familyRelationships(session))
-  const subtitle = (id:string) => relationships.get(id) ?? 'Relationship unknown'
-  const family = $derived(ancestors ? ancestorsOf(focus, session.links) : null)
-  const graph = $derived(layout(session.people.filter(p => !family || family.has(p.id)), session.links))
+  const subtitle = (id:string) => relationships.labels.get(id) ?? 'Relationship unknown'
+  const route = $derived(relationships.pathTo(focus))
+  const family = $derived(view === 'ancestors' ? ancestorsOf(focus, session.links) : view === 'path' ? route?.ids : null)
+  const graph = $derived(layout(session.people.filter(p => !family || family.has(p.id)),
+    view === 'path' && route ? [...route.edges] : session.links))
+  // Paint the highlighted curves last so crossings stay legible.
+  const edges = $derived(route ? [...graph.edges].sort((a,b) =>
+    Number(route.edges.has(a.link)) - Number(route.edges.has(b.link))) : graph.edges)
   const matches = $derived(session.people.filter(p =>
     [p.profile.name, p.profile.occupation, p.profile.subregion, p.profile.place].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   const connections = $derived.by(() => {
@@ -38,10 +52,35 @@
     if (!stage || !behavior) return
     const w = stage.clientWidth, h = stage.clientHeight
     const person = graph.nodes.get(focus)
-    const toolbar = overview ? 44 : 0
-    const scale = overview ? Math.min(1.1, w / graph.width, (h - toolbar) / graph.height) : 1
-    const x = overview ? graph.width / 2 : person?.x ?? 0
-    const y = overview ? graph.height / 2 : person?.y ?? 0
+    const toolbar = 48
+    let scale = overview ? Math.min(1.1, w / graph.width, (h - toolbar) / graph.height) : 1
+    let x = overview ? graph.width / 2 : person?.x ?? 0
+    let y = overview ? graph.height / 2 : person?.y ?? 0
+    if (!overview && person && route) {
+      // Keep the selection centered unless a small adjustment lets us show
+      // the full route. Extremely wide branches are easier to see in Path only.
+      let left = x, right = x, top = y, bottom = y
+      for (const id of route.ids) {
+        const node = graph.nodes.get(id)
+        if (!node) continue
+        left = Math.min(left, node.x)
+        right = Math.max(right, node.x)
+        top = Math.min(top, node.y)
+        bottom = Math.max(bottom, node.y)
+      }
+      // Include card edges, sibling curves above the cards and a little space.
+      left -= 115
+      right += 115
+      top -= 82
+      bottom += 60
+      const fit = Math.min(1, w / (right - left), (h - toolbar) / (bottom - top))
+      if (fit >= .6) {
+        scale = fit
+        const halfWidth = w / (2 * fit), halfHeight = (h - toolbar) / (2 * fit)
+        x = Math.max(right - halfWidth, Math.min(left + halfWidth, x))
+        y = Math.max(bottom - halfHeight, Math.min(top + halfHeight, y))
+      }
+    }
     const next = zoomIdentity.translate(w / 2, (h + toolbar) / 2).scale(scale).translate(-x, -y)
     const layer = select(stage).interrupt()
     if (animated && !matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -52,12 +91,14 @@
   async function choose(id: string) {
     focus = id
     query = ''
+    if (view === 'path' && !route) view = 'everyone'
     await tick()
-    center()
+    if (profilePanel) profilePanel.scrollTop = 0
+    center(view === 'path')
   }
 
-  async function toggle(value: boolean) {
-    ancestors = value
+  async function toggle(value: View) {
+    view = value
     await tick()
     center(true)
   }
@@ -88,23 +129,23 @@
     {/if}
   </div>
   <div class="segmented">
-    <button aria-pressed={!ancestors} onclick={() => toggle(false)}>Everyone</button>
-    <button aria-pressed={ancestors} onclick={() => toggle(true)}>Ancestors</button>
+    <button aria-pressed={view === 'everyone'} onclick={() => toggle('everyone')}>Everyone</button>
+    <button aria-pressed={view === 'ancestors'} onclick={() => toggle('ancestors')}>Ancestors</button>
   </div>
 </div>
 <div class="tree-layout">
   <div class="frame">
     <div class="stage" bind:this={stage} role="group" aria-label="Family hierarchy">
-      <div class="plane" style:transform>
+      <div class="plane" class:tracing={!!route} style:transform>
         <svg width={graph.width} height={graph.height} aria-hidden="true">
-          {#each graph.edges as edge}
+          {#each edges as edge}
             <path d={edge.path} class:blood={edge.link.blood}
-              class:related={edge.link.from === focus || edge.link.to === focus} />
+              class:traced={route?.edges.has(edge.link)} />
           {/each}
         </svg>
         {#each [...graph.nodes.values()] as node, i (node.person.id)}
           {@const p = node.person}
-          <button class="node" class:chosen={p.id === focus}
+          <button class="node" class:chosen={p.id === focus} class:traced={route?.ids.has(p.id)}
             style:left={node.x + 'px'} style:top={node.y + 'px'} title={p.profile.name + '\n' + subtitle(p.id)}
             aria-describedby={'family-relation-' + i}
             aria-label={'Center on ' + p.profile.name} onclick={() => choose(p.id)}>
@@ -120,6 +161,14 @@
       <button onclick={() => center(true)}><Icon name="fit" size={15} />Fit tree</button>
       <button onclick={() => choose(session.myId)}><Icon name="focus" size={15} />Find me</button>
     </div>
+    {#if route}
+      <RelationshipPath ids={route.ids} nameOf={id => people.get(id)!.profile.name}>
+        <button onclick={() => toggle(view === 'path' ? 'everyone' : 'path')}>
+          <Icon name={view === 'path' ? 'tree' : 'focus'} size={15} />
+          {view === 'path' ? 'Show everyone' : 'Path only'}
+        </button>
+      </RelationshipPath>
+    {/if}
     <div class="legend">
       <span><i class="blood"></i>Blood</span>
       <span><i></i>Non-blood</span>
@@ -130,14 +179,18 @@
     {@const person = current}
     {@const p = current.profile}
     {@const contactId = session.contacts?.[focus]?.id}
-    <aside aria-label="Family member">
+    <aside aria-label="Family member" bind:this={profilePanel}>
       <Avatar name={p.name} size={58} />
       <h2>{p.name}</h2>
       <p class="relationship">{subtitle(focus)}</p>
+      {#if p.deceased}<p>Deceased</p>{/if}
       {#if p.occupation}<strong>{p.occupation}</strong>{/if}
       {#if p.place || p.subregion}<p>{[p.subregion,p.place].filter(Boolean).join(', ')}</p>{/if}
       {#if p.about}<p>{p.about}</p>{/if}
       <div class="actions">
+        {#if p.deceased && focus !== session.myId && ancestors.has(focus)}
+          <button onclick={() => onnotes(person)}><Icon name="lock" size={15}/>Encrypted notes</button>
+        {/if}
         {#if session.features?.contactDetails}
           {#if p.whatsApp}<a href={'https://wa.me/' + p.whatsApp.slice(1)} target="_blank" rel="noreferrer">WhatsApp</a>{/if}
           {#if p.messenger}<a href={'https://m.me/' + p.messenger} target="_blank" rel="noreferrer">Messenger</a>{/if}
@@ -156,6 +209,7 @@
           {/if}
         {/if}
       </div>
+      <Milestones {session} {focus} {choose} edit={onmilestone} />
       <h3>Connections</h3>
       {#each connections as link}
         {@const other = link.from === focus ? link.to : link.from}
@@ -191,12 +245,15 @@
   .plane { position:absolute; inset:0; transform-origin:top left }
   svg { display:block; overflow:visible; pointer-events:none }
   path { stroke:var(--chosen-family); fill:none; stroke-width:2; stroke-linejoin:round; stroke-dasharray:7 4; opacity:.7 }
-  path.related { stroke-width:3; opacity:1 }
+  .tracing path:not(.traced) { opacity:.18 }
+  path.traced { stroke-width:4; opacity:1; vector-effect:non-scaling-stroke }
   path.blood { stroke:var(--blood-family); stroke-dasharray:none }
   .node { justify-content:start; position:absolute; width:194px; height:84px; padding:9px; transform:translate(-50%,-50%);
     border-radius:14px; background:var(--panel-raised); color:var(--text); text-align:left; box-shadow:0 4px 15px #0001 }
   .node:hover { background:var(--hover); border-color:var(--accent) }
-  .node.chosen { border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-soft) }
+  .tracing .node:not(.traced,:hover,:focus-visible) { opacity:.58 }
+  .node.traced { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft) }
+  .node.chosen { border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-soft), inset 0 0 0 1px var(--accent) }
   .node span:last-child { min-width:0 }
   .node small { line-height:1.25; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical;
     -webkit-line-clamp:2; line-clamp:2; overflow-wrap:anywhere }

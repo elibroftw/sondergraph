@@ -8,6 +8,8 @@
   import SetupBack from '../SetupBack.svelte'
   import WorkspaceExit from '../WorkspaceExit.svelte'
   import Tree from './Tree.svelte'
+  import AncestorNotes from './AncestorNotes.svelte'
+  import MilestoneEditor from './MilestoneEditor.svelte'
   import Join from './Join.svelte'
   import Domain from './Domain.svelte'
   import FromContacts from './FromContacts.svelte'
@@ -28,6 +30,8 @@
   let candidate = $state<FamilyContact>()
   let page = $state<Page>('Tree')
   let session = $state<Session>()
+  let notes = $state<AncestorNotes>()
+  let milestoneEditor = $state<MilestoneEditor>()
   let error = $state('')
   let notice = $state('')
   let focus = $state('')
@@ -120,6 +124,7 @@
     })
   }
   function logout() {
+    notes?.lock()
     void run(async () => {
       await community('auth/logout', {})
       location.replace(familyHome)
@@ -199,6 +204,15 @@
       <Join {session} {reload} {logout} />
     {:else}
       {@const s = session}
+      {#if s.features?.tree}
+        {#key s.myId}<AncestorNotes session={s} bind:this={notes} />{/key}
+        {#if s.manager}
+          <MilestoneEditor session={s} bind:this={milestoneEditor} reload={async()=>{
+            await reload()
+            if (page === 'Manage' && !error) notice='Milestone saved. You can view it on either profile in the tree.'
+          }} />
+        {/if}
+      {/if}
       {#if labels.length > 1}
       <nav class="view-tabs" aria-label="Family community">
         {#each labels.filter(label => label !== 'Settings') as label}
@@ -215,7 +229,8 @@
       {#if !labels.length}
         <p>No member features are enabled. Contact the administrator for access.</p>
       {:else if page === 'Tree' && s.features?.tree}
-        <Tree session={s} bind:focus {edit} oncontact={id => {
+        <Tree session={s} bind:focus {edit} onnotes={person=>notes?.open(person)}
+          onmilestone={(first,second,item)=>milestoneEditor?.open(first,second,item)} oncontact={id => {
           if (onworkspace) onworkspace(nameOf(s.myId),id)
           else oncontact?.(id)
         }} addContact={person => {
@@ -336,6 +351,8 @@
                   <span>{nameOf(edge.from)}<small>{isCousin(edge.kind)
                     ? cousinDescription(edge.kind,nameOf(edge.from),nameOf(edge.to))
                     : relationshipLabel(edge.kind,genderOf(edge.from)) + ' of ' + nameOf(edge.to)}</small></span>
+                  <button class="add-milestone" aria-label={'Add milestone for '+nameOf(edge.from)+' and '+nameOf(edge.to)} title="Add milestone"
+                    onclick={()=>milestoneEditor?.open(edge.from,edge.to)}><Icon name="calendar" size={16}/></button>
                   <button disabled={busy} onclick={() => { if (confirm('Remove this connection?')) link(edge, true) }}>Unlink</button>
                 </div>
               {:else}<p>No connections yet.</p>{/each}
@@ -360,7 +377,7 @@
           {/if}
           {#if s.removable?.includes(from)}
             <button disabled={busy} onclick={() => {
-              if (confirm('Remove ' + nameOf(from) + ' from the community? Their profile, access, connections and unused referrals will be removed.'))
+              if (confirm('Remove ' + nameOf(from) + ' from the community? Their profile, access, connections, shared milestones and unused referrals will be removed.'))
                 void update('remove-member', {id:from}, 'Removed from the community.')
             }}>Remove from community</button>
           {/if}
@@ -371,6 +388,10 @@
           <h2>{editing ? 'Edit profile' : 'Add a person'}</h2>
           <form onsubmit={save}>
             <ProfileFields bind:profile={draft} subregions={s.subregions} />
+            {#if s.manager && (!editing || !s.roles?.[editing])}
+              <label class="deceased"><input type="checkbox" bind:checked={draft.deceased} />Deceased</label>
+              <small>Descendants can leave encrypted notes on a deceased person’s profile.</small>
+            {/if}
             <button class="primary" disabled={busy}>Save profile</button>
             <button type="button" onclick={() => go(home(s))}>Cancel</button>
           </form>
@@ -378,14 +399,24 @@
       {:else if page === 'Settings'}
         <section class="family-card">
           <h2>Settings</h2>
-          <Appearance inline />
           {#if s.features?.profile}
-            <h2>My profile</h2>
-            <button onclick={() => edit(people.find(p => p.id === s.myId))}>Edit my profile</button>
+            {@const me = people.find(p => p.id === s.myId)}
+            {#if me}
+              <div class="settings-profile">
+                <Avatar name={me.profile.name} size={40} />
+                <strong>{me.profile.name}</strong>
+                <button onclick={() => edit(me)}><Icon name="edit" size={15} />Edit profile</button>
+              </div>
+            {/if}
           {/if}
+          {#if s.features?.tree}
+            <h3>Encrypted family notes</h3>
+            <button onclick={()=>notes?.open()}><Icon name="lock" size={15}/>Manage notes key</button>
+          {/if}
+          <Appearance inline />
           {#if s.preview}
             <h3>Start a family site</h3>
-            <p>This tree lives in your private workspace. Download it to seed a new family server with the profiles and connections shown here. The file includes shared contact details. Keep it private.</p>
+            <p>This tree lives in your private workspace. Download it to seed a new family server. The file includes profiles, shared contact details, connections, milestones and their links. Keep it private.</p>
             <a download="community.local.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(seedConfig(s))}>Download family configuration</a>
           {:else if s.features?.accountSecurity}
             <h3>{s.password ? 'Change password' : 'Add a password'}</h3>

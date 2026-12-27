@@ -20,6 +20,9 @@ The embedded launcher offers two choices.
   stay in setup. A nonempty folder outside a workspace is left alone. Set
   `SONDERGRAPH_WORKSPACE` to suggest a starting directory.
 
+Web links that request a new tab, including the **Sondergraph** footer, WhatsApp
+and Messenger, open in your default browser. Your workspace stays open.
+
 The upper-left arrow returns from Network, Party planner and Family community to Home.
 On Home, use **Exit workspace** beside the dropdown at the top right
 or press **Ctrl+Shift+O** (Cmd+Shift+O on macOS)

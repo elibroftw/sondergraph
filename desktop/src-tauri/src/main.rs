@@ -415,6 +415,15 @@ fn install_signal_handlers(_backend: std::sync::Arc<Backend>) {
     // exits through the normal path.
 }
 
+// The workspace may be remote. Only hand browser URLs to the OS, never local
+// files, app protocols, credentials or the embedded launcher's origin.
+fn browser_link(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "https" | "http")
+        && url.host_str().is_some_and(|host| !matches!(host, "tauri.localhost" | "ipc.localhost"))
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 fn server_origin(address: &str) -> Result<tauri::Url, String> {
     let invalid = "Enter an HTTPS server or a Sondergraph workspace address.";
     let url = tauri::Url::parse(address).map_err(|_| invalid)?;
@@ -575,6 +584,19 @@ async fn open_workspace(window: WebviewWindow, server: Option<String>, resume: O
     let app = window.app_handle().clone();
     let mut builder =
         WebviewWindowBuilder::new(window.app_handle(), "main", WebviewUrl::External(url))
+            // Links targeting a new tab belong in the system browser. Keep the
+            // workspace in place and don't give its page access to native IPC.
+            .on_new_window(|target, _| {
+                if browser_link(&target) {
+                    thread::spawn(move || {
+                        match open::that(target.as_str()) {
+                            Ok(()) => log_line("sent web link to the default browser"),
+                            Err(_) => log_line("could not open web link in the default browser"),
+                        }
+                    });
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
             // A single same-origin navigation signal keeps native IPC unavailable
             // to both the local UI and any remote server.
             .on_navigation(move |target| {
@@ -749,6 +771,30 @@ mod tests {
     fn invalid_folder_reports_the_problem_to_setup() {
         let line = r#"{"event":"server.ready","url":"http://127.0.0.1:1234","workspaceOk":false,"workspaceError":"Choose another folder"}"#;
         assert_eq!(interpret(line).unwrap_err(), "Choose another folder");
+    }
+
+    #[test]
+    fn browser_links_are_distinct_from_workspace_navigation() {
+        for address in [
+            "https://github.com/elibroftw/sondergraph",
+            "https://wa.me/15550100000",
+            "https://example.org/a?x=1&y=2#section",
+            "http://example.org/",
+        ] {
+            assert!(browser_link(&tauri::Url::parse(address).unwrap()), "{address}");
+        }
+        for address in [
+            "file:///C:/contacts.vcf",
+            "about:blank",
+            "data:text/html,test",
+            "javascript:alert(1)",
+            "custom:open",
+            "https://user:secret@example.org/",
+            "http://tauri.localhost/",
+            "https://ipc.localhost/",
+        ] {
+            assert!(!browser_link(&tauri::Url::parse(address).unwrap()), "{address}");
+        }
     }
 
     #[test]

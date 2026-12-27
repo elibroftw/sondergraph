@@ -26,6 +26,7 @@
     "@fontsource-variable/montserrat": "^5.3.0",
     "@types/d3": "^7.4.3",
     "d3": "^7.9.0",
+    "openpgp": "^6.3.3",
     "topojson-client": "^3.1.0",
     "world-atlas": "^2.0.2"
   }

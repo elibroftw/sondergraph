@@ -33,6 +33,16 @@
 }
 .family-row { justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--rule); }
 .family-row:last-child { border-bottom: none; }
+.settings-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.settings-profile strong { flex: 1 1 110px; min-width: 0; }
+.settings-profile button { margin-left: auto; }
 .manage-actions { font-size:13px; font-weight:700 }
 .community .family-pair datalist { display:none; }
 .community .private-workspace { margin-left: auto; color: var(--family-ink); }
@@ -53,6 +63,8 @@
 .community .family-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 12px; }
 .community label { display: grid; gap: 6px; font-size: 13px; font-weight: 650; min-width: 0; color: var(--secondary); }
 .community input, .community select { width: 100%; min-width: 0; color: var(--text); }
+.community label.deceased { display:flex; align-items:center; gap:9px; cursor:pointer }
+.community .deceased input { width:18px; height:18px; accent-color:var(--accent) }
 .community article { padding: 20px 0; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
 .community .family-message, .community .invitation { background: var(--accent-soft); border-radius: 10px; padding: 14px; margin: 12px 0; }
 .community .invitation code { display: block; margin: 10px 0; word-break: break-all; }
@@ -67,7 +79,8 @@
 .manage-columns h3 { display: flex; align-items: center; gap: 10px; margin: 0; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .manage-columns h3 svg { color: var(--accent); }
 .manage-columns .family-row > span:not([aria-hidden]) { flex: 1; font-weight: 700; }
-.manage-columns .family-row button:hover { background: var(--danger-soft); color: var(--danger); }
+.manage-columns .family-row button:not(.add-milestone):hover { background: var(--danger-soft); color: var(--danger); }
+.manage-columns .add-milestone:hover { background: var(--accent-soft); color: var(--accent-bright); }
 .manage-columns .family-row:last-child { padding-bottom: 0; }
 @media(max-width: 740px) {
   .manage-columns { grid-template-columns: minmax(0, 1fr); }

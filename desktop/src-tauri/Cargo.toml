@@ -14,6 +14,7 @@ custom-protocol = ["tauri/custom-protocol"]
 live = ["dep:tauri-plugin-single-instance"]
 
 [dependencies]
+open = "5.4.4"
 rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = { version = "2", optional = true }

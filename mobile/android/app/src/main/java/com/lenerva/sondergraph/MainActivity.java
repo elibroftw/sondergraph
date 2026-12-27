@@ -168,7 +168,8 @@ public final class MainActivity extends Activity {
                     }
                     return false;
                 }
-                if (req.isForMainFrame() && req.hasGesture() && "https".equals(target.getScheme())) {
+                if (req.isForMainFrame() && req.hasGesture() && target.getHost()!=null && target.getUserInfo()==null
+                    && ("https".equals(target.getScheme()) || "http".equals(target.getScheme()))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW,target)); }
                     catch (ActivityNotFoundException ex) { notice("No browser is available."); }
                 }

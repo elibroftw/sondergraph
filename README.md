@@ -65,6 +65,21 @@ family**. You can also start from the family page under **Manage → From contac
 Review the name, optionally share a WhatsApp number and choose how they are related
 before saving. The imported profile stays separate from the private contact.
 
+Select a relative in **Family community** to highlight the path from you to them.
+Use **Path only** to hide other branches. In **Network → Family tree**, mark your
+contact with **This is me** first. The path there uses only the selected contacts.
+Choose **Go to contact** to open the highlighted person's record.
+
+On a family profile, use **Milestones → Add** to record a marriage, reunion or
+another event with a second person. Include a date, place, story and links to
+videos or photo albums. Both profiles show the same shared event.
+[Milestone access and media](./deploy/community.md#shared-milestones)
+
+For a deceased ancestor, open their card in **Family community → Encrypted notes**.
+Create a key there or in **Settings → Manage notes key**. Your notes passphrase
+is separate from sign-in. After setup, you can write while locked. See
+[who can read, how new relatives get access and what to back up](./deploy/community.md#encrypted-ancestor-notes).
+
 ## Refreshing contacts
 
 Replacing an export leaves the workspace unchanged until you choose **Refresh contacts**.

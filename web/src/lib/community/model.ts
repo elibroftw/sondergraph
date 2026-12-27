@@ -1,8 +1,10 @@
 import { siteFetch as fetch } from '../server'
+import type { Milestone } from './milestones'
 import { cousins, placePeers, uniqueCousinEdges } from '../cousins'
 import { formatPerson, personName } from '../names'
 export type Profile = {
   name: string
+  deceased?: boolean
   occupation?: string
   place?: string
   subregion?: string
@@ -36,6 +38,7 @@ export type Session = {
   contacts?: Record<string, {id:string; gender?:string|null}> | null
   subregions?: Record<string, string[]>
   history?: Record<string, string> | null
+  milestones?: Milestone[] | null
   referrals: { id: string; issuer: string; expires: string }[]
 }
 export const relations: Record<string, string> = {
@@ -71,6 +74,7 @@ export function seedConfig(session: Session) {
     defaultPage: session.defaultPage, memberFeatures: session.memberFeatures,
     subregions: session.subregions, history: session.history ?? {},
     people: session.people,
+    milestones: session.milestones?.map(({id:_,...item})=>item) ?? [],
     links: session.links.map(({ from, to, kind }) => ({ from, to, kind })),
   }, null, 2)
 }

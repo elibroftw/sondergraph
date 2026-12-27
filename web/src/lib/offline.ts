@@ -1,6 +1,8 @@
 // Network-free adapter for the signed mobile bundle. The native document picker
 // chooses a single JSON document and the bridge exposes no arbitrary file paths.
 import type { PersonDetail } from './api'
+import type { NoteKey, Note } from './community/noteCrypto'
+import { cleanMilestone } from './community/milestones'
 import { TIERS } from './format'
 import { isCousin } from './cousins'
 import { ancestorsOf, genderCode, type Link, type Session } from './community/model'
@@ -19,6 +21,8 @@ interface Workspace {
   parties: Party[]
   sites?: string[]
   family: Session
+  noteKey?: NoteKey
+  ancestorNotes?: (Note & {ancestorId:string})[]
   privateContacts?: Record<string,string>
   pins: {place:string; latitude:number; longitude:number}[]
 }
@@ -113,11 +117,57 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     }
     if (key==='session') return response({...family,manager:true,contacts:matches(),roles:{[family.myId]:'admin'},
       removable:family.people.filter(p=>p.id!==family.myId).map(p=>p.id)})
+    if (key==='notes') {
+      const owner = family.myId
+      if (field==='key' && !write) return response({owner,key:db.noteKey ?? null})
+      if (!write || data.owner!==owner) return reject('Reopen your workspace.')
+      if (field==='key') {
+        if (db.noteKey || !data.publicKey?.startsWith('-----BEGIN PGP PUBLIC KEY BLOCK-----') ||
+            !data.protectedKey?.startsWith('-----BEGIN PGP PRIVATE KEY BLOCK-----')) return reject('Check your notes key.')
+        db.noteKey={publicKey:data.publicKey,protectedKey:data.protectedKey}
+        return save()
+      }
+      const ancestorId=data.ancestorId
+      if (ancestorId===owner || !ancestorsOf(owner,family.links).has(ancestorId) ||
+          !family.people.find(p=>p.id===ancestorId)?.profile.deceased) return reject('Choose a deceased ancestor.')
+      const notes=db.ancestorNotes ??= []
+      if (field==='list') return response({
+        readers:db.noteKey ? [{id:owner,publicKey:db.noteKey.publicKey}] : [],
+        notes:notes.filter(n=>n.ancestorId===ancestorId)
+      })
+      if (field==='add' && db.noteKey && !notes.some(n=>n.id===data.id) &&
+          data.ciphertext?.startsWith('-----BEGIN PGP MESSAGE-----') && data.shares?.[owner]?.startsWith('-----BEGIN PGP MESSAGE-----')) {
+        notes.push({ancestorId,id:data.id,authorId:owner,created:new Date().toISOString(),
+          ciphertext:data.ciphertext,share:data.shares[owner],missing:[]})
+        return save()
+      }
+      if (field==='delete') {
+        db.ancestorNotes=notes.filter(n=>n.ancestorId!==ancestorId || n.id!==data.id || n.authorId!==owner)
+        return save()
+      }
+      return reject('Unable to save the encrypted note.')
+    }
     if (key==='remove-member') {
+      if (db.ancestorNotes?.some(n=>n.ancestorId===data.id)) return reject('Delete the encrypted notes first.')
       if (data.id===family.myId) return reject('Cannot remove your own profile.')
       family.people=family.people.filter(p=>p.id!==data.id)
+      family.milestones=family.milestones?.filter(m=>m.firstId!==data.id && m.secondId!==data.id)
       family.links=family.links.filter(l=>l.from!==data.id && l.to!==data.id)
       if (db.privateContacts) delete db.privateContacts[data.id]
+      return save()
+    }
+    if (key==='milestone' && write) {
+      const items = family.milestones ??= []
+      const item = data.item
+      const index = items.findIndex(m=>m.id===item.id)
+      if ((item.id || data.remove) && index<0) return reject('This milestone no longer exists.')
+      if (data.remove) items.splice(index,1)
+      else {
+        if (![item.firstId,item.secondId].every(pid=>family.people.some(p=>p.id===pid))) return reject('Choose people in this tree.')
+        const clean = cleanMilestone(item)
+        if (index<0) items.push({...clean,id:id()})
+        else items[index]=clean
+      }
       return save()
     }
     if (key==='history') {
@@ -152,6 +202,7 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     if (key==='profile') {
       const item = {id:data.create?id():data.id,profile:data.profile}
       if (!item.profile.name.trim()) return reject('Enter a name.')
+      if (item.id===family.myId && item.profile.deceased) return reject('Your own profile cannot be marked deceased.')
       if (data.create) family.people.push(item)
       else family.people=family.people.map(p=>p.id===item.id?item:p)
       if (item.id===family.myId) family.author=item.profile.name

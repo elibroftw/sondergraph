@@ -34,6 +34,11 @@ On Windows use `.\gradlew.bat :app:assembleDebug`. The output is `app/build/outp
 - Keep the file under 16 MiB. Mobile JSON files contain readable private details. Limit who can access the chosen provider. Use one writer at a time. External providers can fail partway through a write. **Export previous external copy** saves the previous version from the most recent nonempty external file edited by this app. Keep your own [encrypted backups](../deploy/preservation.md).
 - The offline adapter supports basic vCard imports, contacts, notes, network, map, family links and guest lists. Import full social archives, review possible links, host a community, manage approvals and send referrals through a server. Mobile JSON and the desktop Markdown directory are separate formats. There is no automatic two-way sync.
 
+The offline family document also stores [encrypted ancestor notes](../deploy/community.md#encrypted-ancestor-notes)
+and the owner’s passphrase-protected notes key. Other contacts and profile fields
+remain readable in the document. Back up the full document and save your notes
+passphrase separately. Hosted communities manage keys independently.
+
 ## iOS
 
 On a Mac with Xcode and XcodeGen, build the same web assets first. Generate the project from [project.yml](ios/project.yml).

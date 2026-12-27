@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace Sondergraph.Api.Community;
 
+internal sealed record CommunityBodyLimit(int Bytes);
+
 internal static class CommunityEndpoints
 {
     internal static void AddCommunity(this IServiceCollection services, CommunitySite site)
@@ -61,8 +63,10 @@ internal static class CommunityEndpoints
         // This is the only community action that writes to the private workspace.
         api.MapPost("/add-contact", AddContact).WithMetadata(new CommunityAuth.AdminWorkspace())
             .AddEndpointFilter(HostedServer.LockWrites);
+        AncestorNotes.Map(api, writes);
         writes.MapPost("/profile", SaveProfile);
         writes.MapPost("/history", SaveHistory);
+        writes.MapPost("/milestone", SaveMilestone).WithMetadata(new CommunityBodyLimit(64 * 1024));
         writes.MapPost("/role", SetRole);
         writes.MapPost("/remove-member", RemoveMember);
         writes.MapPost("/from-contact", FromContact);
@@ -92,6 +96,13 @@ internal static class CommunityEndpoints
         var person = data.Find(request.Id);
         if (data.Queue.Exists(a => a.ClaimId == request.Id || a.RelativeId == request.Id || a.Referrer == request.Id))
             throw new CommunityError("Review pending applications involving this person first.", 409);
+        if (data.AncestorNotes.Exists(n => n.AncestorId == request.Id))
+            throw new CommunityError("This profile has encrypted notes. Their authors must remove them first.", 409);
+        if (data.AncestorNotes.Exists(n => n.Shares.Count == 1 && n.Shares.ContainsKey(request.Id)))
+            throw new CommunityError("This person holds the last copy of a notes key. Share the notes with another descendant first.", 409);
+        data.NoteKeys.Remove(request.Id);
+        foreach (var note in data.AncestorNotes) note.Shares.Remove(request.Id);
+        data.Milestones.RemoveAll(m => m.Includes(request.Id));
         data.People.Remove(person);
         data.Links.RemoveAll(l => l.From == request.Id || l.To == request.Id);
         data.Accounts.RemoveAll(a => a.PersonId == request.Id);
@@ -100,6 +111,29 @@ internal static class CommunityEndpoints
         data.Creations.Remove(request.Id);
         session.Save();
         return Results.Ok();
+    }
+
+    private sealed record MilestoneRequest(Milestone Item, bool Remove = false);
+
+    private static IResult SaveMilestone(CommunitySession session, MilestoneRequest request)
+    {
+        session.RequireManager();
+        var data = session.Data;
+        var item = request.Item ?? throw new CommunityError("Choose a milestone.");
+        if (string.IsNullOrEmpty(item.Id) && !request.Remove)
+        {
+            item = item.Clean(data) with { Id = CommunityData.NewId() };
+            data.Milestones.Add(item);
+        }
+        else
+        {
+            var index = data.Milestones.FindIndex(m => m.Id == item.Id);
+            if (index < 0) throw new CommunityError("This milestone no longer exists.", 404);
+            if (request.Remove) data.Milestones.RemoveAt(index);
+            else data.Milestones[index] = item.Clean(data);
+        }
+        session.Save();
+        return Results.Ok(new { item.Id });
     }
 
     private sealed record HistoryRequest(string City, string? Text);
@@ -183,6 +217,7 @@ internal static class CommunityEndpoints
             people,
             s.Config.Subregions,
             history = features?.Tree == true ? s.Data.History : null,
+            milestones = features?.Tree == true ? s.Data.Milestones : null,
             contacts = admin ? Matches(s, provider) : null,
             manager,
             roles = manager ? s.Data.Accounts.ToDictionary(a => a.PersonId,
@@ -223,7 +258,7 @@ internal static class CommunityEndpoints
         var issuer = Applicant(session, request.Phrase).Issuer;
         return Results.Ok(session.Data.People.Where(p => session.Config.MemberFeatures.Tree || p.Id == issuer).Select(p => new
         {
-            p.Id, p.Profile.Name, claimable = !session.Data.Accounts.Exists(a => a.PersonId == p.Id),
+            p.Id, p.Profile.Name, claimable = !p.Profile.Deceased && !session.Data.Accounts.Exists(a => a.PersonId == p.Id),
         }));
     }
 
@@ -239,6 +274,7 @@ internal static class CommunityEndpoints
         var data = session.Data;
         if (request.Profile == null) throw new CommunityError("Enter a name.");
         var profile = request.Profile.Clean();
+        if (profile.Deceased) throw new CommunityError("You cannot sign up as a deceased person.");
         string? relative = null;
         string? added = null;
         if (!string.IsNullOrWhiteSpace(request.RelativeId)) relative = data.Find(request.RelativeId).Id;
@@ -248,7 +284,7 @@ internal static class CommunityEndpoints
             if (added.Length == 0) throw new CommunityError("Select a relative or enter their name.");
         }
         var claim = string.IsNullOrWhiteSpace(request.ClaimId) ? null : data.Find(request.ClaimId).Id;
-        if (claim != null && (claim == relative || data.Accounts.Exists(a => a.PersonId == claim)))
+        if (claim != null && (claim == relative || data.Find(claim).Profile.Deceased || data.Accounts.Exists(a => a.PersonId == claim)))
             throw new CommunityError("Choose a different, unclaimed profile.");
         _ = CommunityData.Relationship(claim ?? "new", relative ?? "relative", request.Relation);
         data.Queue.Add(new(CommunityData.NewId(), session.Login!, profile, claim, relative, added,
@@ -330,6 +366,8 @@ internal static class CommunityEndpoints
         {
             if (id != member.PersonId) session.RequireManager();
             if (id == session.Config.FounderId) session.RequireAdmin();
+            if (clean.Deceased && session.Data.Accounts.Exists(a => a.PersonId == id))
+                throw new CommunityError("A profile with an active account cannot be marked deceased.");
             people[people.IndexOf(session.Data.Find(id))] = new(id, clean);
         }
         session.Save();

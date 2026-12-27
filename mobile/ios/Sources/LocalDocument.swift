@@ -50,6 +50,13 @@ final class DocumentBridge: NSObject, WKURLSchemeHandler, WKUIDelegate, WKNaviga
     }
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+           let target = action.request.url, let scheme = target.scheme?.lowercased(),
+           ["http", "https"].contains(scheme), target.host != nil, target.user == nil, target.password == nil {
+            decisionHandler(.cancel)
+            UIApplication.shared.open(target)
+            return
+        }
         decisionHandler(action.request.url == Self.home ? .allow : .cancel)
     }
     func webView(_ view: WKWebView, start task: WKURLSchemeTask) {

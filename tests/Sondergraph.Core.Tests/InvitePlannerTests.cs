@@ -25,6 +25,19 @@ public sealed class InvitePlannerTests
            .. Enumerable.Range(0, men).Select(i => P($"m{i}", "M", tier))];
 
     [Fact]
+    public void Do_not_contact_excludes_even_a_best_friend_from_every_scope()
+    {
+        var flagged = P("flagged", "F", ContactTier.Best, "Toronto") with { DoNotContact = true };
+        var eligible = P("eligible", "F", ContactTier.Friend, "Toronto");
+        foreach (var scope in new[] { CohortScope.Everyone, CohortScope.Location })
+        {
+            var options = new PartyPlanOptions(scope, ["Toronto"], Capacity: 20, Waves: 1);
+            var plan = InvitePlanner.Plan([flagged, eligible], options);
+            Assert.Equal(eligible.Id, Assert.Single(plan.Suggestions).Person.Id);
+        }
+    }
+
+    [Fact]
     public void A_balanced_cohort_meets_the_target_ratio()
     {
         // 100 is the smallest round size that expresses 51:49 exactly.

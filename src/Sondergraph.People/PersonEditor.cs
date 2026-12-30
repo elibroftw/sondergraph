@@ -32,7 +32,14 @@ public sealed class PersonEditor
 
     /// <summary>Sets how close a contact is.</summary>
     public Result SetTier(string personId, ContactTier tier) =>
-        Mutate(personId, person => person with { Tier = tier });
+        SetTiers(personId, [tier]);
+
+    /// <summary>Replace the relationship selection in one write.</summary>
+    public Result SetTiers(string personId, IReadOnlyList<ContactTier> tiers)
+    {
+        ArgumentNullException.ThrowIfNull(tiers);
+        return Mutate(personId, person => person with { Tiers = tiers });
+    }
 
     /// <summary>Records a cousin on the specified side of the person's family without synthesizing ancestors.</summary>
     public Result SetCousin(string personId, string cousinId, bool maternal, bool remove, MergeLog merges)
@@ -185,6 +192,8 @@ public sealed class PersonEditor
             person.Phones.Count > 0
             || hasRealEmail
             || person.Tier != ContactTier.Unknown
+            || person.DoNotContact
+            || person.SignalMarked
             || person.Tags.Count > 0
             || person.Locations.Count > 0
             || person.Notes.Count > 0
@@ -468,6 +477,10 @@ public sealed class PersonEditor
         return Result.Ok(cleared);
     }
 
+    /// <summary>Toggle Signal availability without editing any accounts, numbers or preferences.</summary>
+    public Result SetSignal(string personId, bool hasSignal) =>
+        Mutate(personId, person => person with { SignalMarked = hasSignal });
+
     public Result AddAccount(string personId, string platform, string handle, string? profileUrl = null)
     {
         if (string.IsNullOrWhiteSpace(platform) || string.IsNullOrWhiteSpace(handle))
@@ -545,14 +558,15 @@ public sealed class PersonEditor
     /// different file every time the same tags are added in a different order — a persistent
     /// spurious diff.
     /// </remarks>
-    public Result AddTag(string personId, string tag)
+    public Result AddTag(string personId, string tag, bool preserveSpelling = false)
     {
         if (string.IsNullOrWhiteSpace(tag))
         {
             return Result.Fail(ErrorCode.Unknown, "A tag cannot be empty.");
         }
 
-        var normalised = NormaliseTag(tag);
+        // Imported groups can contain spaces and capitals. Reuse their exact graph label.
+        var normalised = preserveSpelling ? tag.Trim() : NormaliseTag(tag);
 
         return Mutate(personId, person =>
         {
@@ -570,6 +584,10 @@ public sealed class PersonEditor
         });
     }
 
+    /// <summary>Set or clear the contact warning without hiding this record.</summary>
+    public Result SetDoNotContact(string personId, bool value) =>
+        Mutate(personId, person => person with { DoNotContact = value });
+
     /// <summary>Removes a tag. Removing one that is absent succeeds.</summary>
     public Result RemoveTag(string personId, string tag)
     {
@@ -578,13 +596,12 @@ public sealed class PersonEditor
             return Result.Fail(ErrorCode.Unknown, "A tag cannot be empty.");
         }
 
-        var normalised = NormaliseTag(tag);
-
-        return Mutate(personId, person => person with
+        return Mutate(personId, person =>
         {
-            Tags = person.Tags
-                .Where(t => !string.Equals(t, normalised, StringComparison.OrdinalIgnoreCase))
-                .ToList(),
+            var exact = person.Tags.Contains(tag, StringComparer.Ordinal);
+            var target = exact ? tag : NormaliseTag(tag);
+            var comparison = exact ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            return person with { Tags = person.Tags.Where(t => !string.Equals(t, target, comparison)).ToList() };
         });
     }
 

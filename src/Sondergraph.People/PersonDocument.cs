@@ -45,6 +45,12 @@ public static class PersonDocument
         Yaml.WriteList(output, "sources", person.Sources);
 
         output.Append("tier: ").Append(TierToWire(person.Tier)).Append('\n');
+        if (person.Tiers.Count > 1)
+        {
+            Yaml.WriteList(output, "additionalTiers", person.Tiers.Skip(1).Select(TierToWire).ToList());
+        }
+
+        if (person.SignalMarked) output.Append("hasSignal: true\n");
 
         // Omitted entirely when unset rather than written as "null": the file stays clean and
         // an unset channel is not a value worth recording.
@@ -77,6 +83,11 @@ public static class PersonDocument
         if (person.NotAContact)
         {
             output.Append("notAContact: true\n");
+        }
+
+        if (person.DoNotContact)
+        {
+            output.Append("doNotContact: true\n");
         }
 
         if (person.IsMe)
@@ -214,7 +225,9 @@ public static class PersonDocument
             Emails = lists.GetValueOrDefault("emails", []),
             Tags = lists.GetValueOrDefault("tags", []),
             Sources = lists.GetValueOrDefault("sources", []),
-            Tier = ParseTier(scalars.GetValueOrDefault("tier")),
+            Tiers = [ParseTier(scalars.GetValueOrDefault("tier")),
+                .. lists.GetValueOrDefault("additionalTiers", []).Select(ParseTier)],
+            SignalMarked = string.Equals(scalars.GetValueOrDefault("hasSignal")?.Trim(), "true", StringComparison.OrdinalIgnoreCase),
             PreferredChannel = PreferredChannels.Normalise(scalars.GetValueOrDefault("preferred")) is { Length: > 0 } channel
                 ? channel
                 : null,
@@ -230,6 +243,7 @@ public static class PersonDocument
             MaternalCousins = lists.GetValueOrDefault("maternalCousins", []),
             PaternalCousins = lists.GetValueOrDefault("paternalCousins", []),
             Kind = ParseKind(scalars.GetValueOrDefault("kind")),
+            DoNotContact = string.Equals(scalars.GetValueOrDefault("doNotContact")?.Trim(), "true", StringComparison.OrdinalIgnoreCase),
             NotAContact = string.Equals(
                 scalars.GetValueOrDefault("notAContact")?.Trim(),
                 "true",
@@ -486,6 +500,24 @@ public static class PersonDocument
     /// <summary>Formats a tier for display.</summary>
     public static string DescribeTier(ContactTier tier) => ContactTierNames.ToLabel(tier);
 
+    /// <summary>Validate the whole selection before saving. An empty selection or "none" clears it.</summary>
+    public static bool TryParseTiers(IReadOnlyList<string> values, out ContactTier[] tiers)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var selected = new List<ContactTier>();
+        foreach (var value in values)
+        {
+            if (!TryParseTierInput(value, out var tier) || (tier == ContactTier.Unknown && values.Count > 1))
+            {
+                tiers = [];
+                return false;
+            }
+            if (tier != ContactTier.Unknown && !selected.Contains(tier)) selected.Add(tier);
+        }
+        tiers = [.. selected];
+        return true;
+    }
+
     /// <summary>Parses a tier from user input, accepting common synonyms.</summary>
     public static bool TryParseTierInput(string? input, out ContactTier tier)
     {
@@ -530,9 +562,12 @@ public static class PersonDocument
 
         var parts = new List<string>();
 
+        if (person.DoNotContact) parts.Add("DO NOT CONTACT");
+        if (person.SignalMarked && !person.Accounts.Any(a => a.Platform.Equals("signal", StringComparison.OrdinalIgnoreCase)))
+            parts.Add("Signal");
         if (person.Tier != ContactTier.Unknown)
         {
-            parts.Add(DescribeTier(person.Tier));
+            parts.AddRange(person.Tiers.Select(DescribeTier));
         }
 
         if (person.Accounts.Count > 0)

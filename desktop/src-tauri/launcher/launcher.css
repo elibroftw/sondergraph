@@ -28,6 +28,7 @@ form button { color: #04121a; background: #67e8f9; border-color: transparent }
 button:hover { filter: brightness(115%); border-color: #67e8f9 }
 :focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px }
 button:disabled { cursor: progress; opacity: .65 }
+#family { margin-top: .75rem }
 .divider { display: flex; gap: 1rem; align-items: center; color: #a9b7ce; margin: 1rem 0 }
 .divider::before, .divider::after { content: ""; height: 1px; background: #26334b; flex: 1 }
 #local { display: flex; align-items: center; justify-content: center; gap: .6rem }

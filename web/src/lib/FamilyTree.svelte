@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type NetworkPerson } from './api'
   import Avatar from './Avatar.svelte'
+  import { tierFilters } from './format'
   import RelationshipPath from './RelationshipPath.svelte'
   import { familyPaths } from './community/kinship'
   import Icon from './Icon.svelte'
@@ -80,7 +81,7 @@
     return { width, height: rows.length * 118, nodes, cycle }
   })
   const unlinked = $derived(members.filter(p => !tree.nodes.has(p.id)
-    && (p.isMe || p.tier === 'family' || p.tier === 'extended-family' || members.length <= 16)))
+    && (p.isMe || members.length <= 16 || tierFilters(p).some(t => t === 'family' || t === 'extended-family'))))
 
   async function save(from: string, to: string, remove = false, kind:'parent' | CousinKind = 'parent') {
     busy = true

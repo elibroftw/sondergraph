@@ -307,6 +307,7 @@ public sealed record SearchQuery
             var personPlatforms = person.Sources
                 .Concat(person.Accounts.Select(a => a.Platform))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (person.SignalMarked) personPlatforms.Add("signal");
 
             if (!Platforms.Any(personPlatforms.Contains))
             {
@@ -315,7 +316,7 @@ public sealed record SearchQuery
         }
 
         if (Tiers.Count > 0
-            && !Tiers.Contains(ContactTierNames.ToWire(person.Tier), StringComparer.OrdinalIgnoreCase))
+            && !person.RelationshipFilters.Any(t => Tiers.Contains(ContactTierNames.ToWire(t), StringComparer.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -325,6 +326,7 @@ public sealed record SearchQuery
             var satisfied = capability switch
             {
                 "phone" or "tel" => person.Phones.Count > 0,
+                "signal" => person.HasSignal,
                 "email" => person.Emails.Count > 0,
                 "note" or "notes" => person.Notes.Count > 0,
                 "location" or "place" => person.Locations.Count > 0,

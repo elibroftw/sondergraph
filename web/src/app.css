@@ -344,6 +344,11 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
   border-radius: 6px;
 }
 .tier::first-letter { text-transform: uppercase; }
+.list .relationship { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.contact-warning {
+  display: inline-block; width: fit-content; background: var(--danger-soft); color: var(--danger);
+  padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 750; line-height: 1.5;
+}
 .tier.unrated { background: var(--panel-raised); color: var(--muted); }
 .sources { flex-wrap: wrap; gap: 4px 14px; }
 .methods, .sources { font-size: 12px; color: var(--secondary); font-weight: 600; }
@@ -362,6 +367,7 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
   .list li:first-child button { border-top: 0; }
   .identity { gap: 9px; }
   .methods, .relationship { justify-self: end; }
+  .list .relationship { max-width: 165px; justify-content: end; }
   .sources { padding-left: 45px; gap: 4px 10px; }
   .open-indicator, .absent { display: none; }
 }
@@ -370,6 +376,7 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
   .identity, .sources { grid-column: 1 / -1; }
   .relationship, .sources, .methods { padding-left: 45px; justify-self: start; }
   .relationship { grid-column: 1; grid-row: 2; }
+  .list .relationship { max-width: 100%; justify-content: start; }
   .methods { grid-column: 2; grid-row: 2; justify-self: end; padding-left: 0; }
   .sources:has(.absent) { display: none; }
 }
@@ -486,9 +493,10 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
 }
 
 .panel .head {
+  container-type: inline-size;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   margin-bottom: 8px;
 }
 
@@ -1064,6 +1072,11 @@ ul.plain a:hover {
   gap: 8px;
 }
 
+@container (max-width: 330px) {
+  .panel .head h2 { display: block; font-size: 18px; }
+  .name-edit-btn { vertical-align: middle; margin-left: 3px; }
+}
+
 /* The edit affordance is subtle until hovered: it should be discoverable, not shouty.
    Most records keep a decent name; only the handle-named ones need this often. */
 .name-edit-btn {
@@ -1357,19 +1370,28 @@ ul.plain a:hover {
   padding: 6px;
 }
 
-/* Gender is a two-option dropdown. Kept narrow rather than full width: it holds two
-   characters, and a full-width control for "M" reads as a mistake. */
+.gender-field {
+  display: grid;
+  gap: 3px;
+  flex: none;
+  align-self: flex-start;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--secondary);
+}
 .gender-input {
-  width: auto;
-  min-width: 130px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  width: 84px;
+  min-height: 30px;
+  padding: 4px 6px;
+  border-radius: 6px;
   color: var(--text);
-  font-family: var(--font-body);
-  font-size: 14px;
-  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+@media (pointer: coarse) {
+  .gender-input { min-height: 36px; }
 }
 
 .gender-input:focus {

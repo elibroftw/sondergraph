@@ -4,11 +4,13 @@
 
   let {
     personId,
+    hasSignal,
     accounts,
     personName,
     onchanged = () => {},
   }: {
     personId: string
+    hasSignal: boolean
     accounts: AccountSummary[]
     personName: string
     onchanged?: () => void
@@ -43,14 +45,16 @@
   let newPlatform = $state('instagram')
   let customPlatform = $state('')
   let newHandle = $state('')
+  const platform = $derived(newPlatform === 'other' ? customPlatform.trim().toLowerCase() : newPlatform)
+  const markSignal = $derived(platform === 'signal' && !newHandle.trim())
   let busy = $state(false)
   let addError = $state<string | null>(null)
 
   async function addAccount() {
-    const platform = newPlatform === 'other' ? customPlatform.trim().toLowerCase() : newPlatform
+    if (busy || (markSignal && hasSignal)) return
     const handle = newHandle.trim()
 
-    if (!platform || !handle) {
+    if (!platform || (!handle && platform !== 'signal')) {
       addError = 'Enter both a platform and a handle.'
       return
     }
@@ -59,7 +63,8 @@
     addError = null
 
     try {
-      await api.addAccount(personId, platform, handle)
+      if (markSignal) await api.setSignal(personId, true)
+      else await api.addAccount(personId, platform, handle)
       adding = false
       newHandle = ''
       customPlatform = ''
@@ -160,7 +165,7 @@
 <section class="socials">
   <h3>Social</h3>
 
-  {#if social.length === 0 && contactMethods.length === 0}
+  {#if social.length === 0 && contactMethods.length === 0 && !hasSignal}
     <p class="muted">No social accounts recorded.</p>
   {:else}
     <!-- External links only. Embedding was tried and abandoned: every platform this app
@@ -217,11 +222,14 @@
       </ul>
     {/if}
 
-    {#if contactMethods.length > 0}
+    {#if contactMethods.length > 0 || hasSignal}
       <!-- Ways to reach someone. These have no profile by definition, so there is nothing
            to link to and nothing missing. -->
       <h4 class="social-subhead">Contact methods</h4>
       <ul class="social-links social-unlinked">
+        {#if hasSignal && !contactMethods.some(a => a.platform.toLowerCase() === 'signal')}
+          <li><span class="chip" style:--hue={platformHue('signal')}>Signal</span></li>
+        {/if}
         {#each contactMethods as account (account.platform + account.handle)}
           <li>
             <span class="chip" style="--hue: {platformHue(account.platform)}">
@@ -263,14 +271,16 @@
 
       <input
         bind:value={newHandle}
-        placeholder={['signal', 'whatsapp', 'sms'].includes(newPlatform)
+        placeholder={platform === 'signal' ? (hasSignal ? 'Username or number' : 'Optional username or number') : ['whatsapp', 'sms'].includes(newPlatform)
           ? '+1 555 0100 or username'
           : 'Handle'}
         aria-label="Handle"
         onkeydown={(e) => { if (e.key === 'Enter') addAccount() }}
       />
 
-      <button disabled={busy} onclick={addAccount}>{busy ? 'Adding…' : 'Add'}</button>
+      <button disabled={busy || (markSignal && hasSignal)} onclick={addAccount}>
+        {busy ? 'Adding…' : markSignal ? (hasSignal ? 'Already on Signal' : 'Mark as on Signal') : 'Add'}
+      </button>
       <button disabled={busy} onclick={() => { adding = false; addError = null }}>Cancel</button>
     </div>
   {:else}

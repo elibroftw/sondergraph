@@ -249,7 +249,8 @@ internal static class PersonCommands
             Console.WriteLine("Tiers:");
 
             foreach (var group in people
-                .GroupBy(p => p.Tier)
+                .SelectMany(p => p.RelationshipFilters)
+                .GroupBy(t => t)
                 .OrderBy(g => g.Key))
             {
                 Console.WriteLine($"  {PersonDocument.DescribeTier(group.Key),-14} {group.Count()}");

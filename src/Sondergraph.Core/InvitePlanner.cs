@@ -142,7 +142,7 @@ public static class InvitePlanner
         ArgumentNullException.ThrowIfNull(options);
 
         var notes = new List<string>();
-        var cohort = Select(options, people, notes);
+        var cohort = Select(options, people.Where(p => !p.DoNotContact), notes);
 
         var female = cohort.Where(p => Is(p.Gender, "F")).ToList();
         var male = cohort.Where(p => Is(p.Gender, "M")).ToList();
@@ -252,7 +252,7 @@ public static class InvitePlanner
         string.Equals(value?.Trim(), letter, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Applies the cohort scope.</summary>
-    private static List<Person> Select(PartyPlanOptions options, IReadOnlyList<Person> people, List<string> notes)
+    private static List<Person> Select(PartyPlanOptions options, IEnumerable<Person> people, List<string> notes)
     {
         if (options.Scope == CohortScope.Everyone)
         {

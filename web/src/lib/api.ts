@@ -24,6 +24,7 @@ export interface PersonSummary {
   id: string
   name: string
   tier: string
+  tiers?: string[]
   tierLabel: string
   preferred: string | null
   preferredLabel: string
@@ -43,6 +44,8 @@ export interface PersonSummary {
   needsFixing: boolean
   placeholderName: boolean
   notAContact: boolean
+  doNotContact?: boolean
+  hasSignal?: boolean
   /** Whether this record is the user. At most one person has this set. */
   isMe: boolean
   kind: string
@@ -71,6 +74,7 @@ export interface Stats {
   platforms: Record<string, number>
   sources: Record<string, number>
   tiers: Record<string, number>
+  tags?: string[]
 }
 
 export interface WorkspaceState {
@@ -288,6 +292,7 @@ export interface NetworkPerson {
   isPerson: boolean
   isMe: boolean
   tier: string
+  tiers?: string[]
   parents: string[]
   maternalCousins?: string[]
   paternalCousins?: string[]
@@ -401,14 +406,14 @@ export const api = {
     }
   },
 
-  setTier: async (id: string, tier: string): Promise<void> => {
-    await patch(`/api/people/${encodeURIComponent(id)}/tier`, { tier })
+  setTiers: async (id: string, tiers: string[]): Promise<void> => {
+    await patch(`/api/people/${encodeURIComponent(id)}/tier`, { tiers })
   },
 
-  changeTags: async (id: string, add: string[], remove: string[]): Promise<string[]> => {
+  changeTags: async (id: string, add: string[], remove: string[], preserveSpelling = false): Promise<string[]> => {
     const result = await patch<{ tags: string[] }>(
       `/api/people/${encodeURIComponent(id)}/tags`,
-      { add, remove },
+      { add, remove, preserveSpelling },
     )
     return result.tags
   },
@@ -541,6 +546,14 @@ export const api = {
     return ((await response.json()) as { friendsWith: string[] }).friendsWith
   },
 
+  setSignal: async (id: string, hasSignal: boolean): Promise<void> => {
+    await patch(`/api/people/${encodeURIComponent(id)}/signal`, { hasSignal })
+  },
+
+  setDoNotContact: async (id: string, doNotContact: boolean): Promise<void> => {
+    await patch(`/api/people/${encodeURIComponent(id)}/do-not-contact`, { doNotContact })
+  },
+
   /**
    * Marks a record as not a contact, or restores it.
    *
@@ -610,7 +623,7 @@ export const api = {
         label: string
         unrecorded: boolean
         count: number
-        people: { id: string; name: string }[]
+        people: { id: string; name: string; doNotContact?: boolean }[]
       }[]
     }>(`/api/guest-lists/${encodeURIComponent(slug)}`, signal)
       .then(list => ({...list,groups:list.groups.map(g=>({...g,people:g.people.map(formatPerson)}))})),
@@ -644,6 +657,7 @@ export const api = {
         id: string
         name: string
         tier: string
+        tiers?: string[]
         tierLabel: string
         gender: string | null
         distanceKm: number | null
@@ -671,6 +685,7 @@ export const api = {
    */
   createPerson: async (input: {
     name: string
+    hasSignal?: boolean
     phones?: string[]
     emails?: string[]
     accounts?: { platform: string; handle: string; profileUrl?: string }[]

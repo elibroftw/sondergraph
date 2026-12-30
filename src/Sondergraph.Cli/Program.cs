@@ -124,7 +124,7 @@ public static class Program
         Console.WriteLine("  note <person> --edit   Edit it in $EDITOR.");
         Console.WriteLine("  note <person> --set    Replace it with the given text.");
         Console.WriteLine("  note <person> --clear  Delete it.");
-        Console.WriteLine("  tier <person> <tier>   Set the relationship (friend, close, best, ...).");
+        Console.WriteLine("  tier <person> <tiers>  Set relationships (best,extended-family) or none.");
         Console.WriteLine("  tag <person> <tag>     Add a tag (--remove to drop one).");
         Console.WriteLine("  locate <person> <place>  Record a location (--kind home|work|other).");
         Console.WriteLine("  preferred <person> [ch]  How they prefer to be contacted (--clear to unset).");

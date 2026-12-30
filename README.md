@@ -70,6 +70,12 @@ Use **Path only** to hide other branches. In **Network → Family tree**, mark y
 contact with **This is me** first. The path there uses only the selected contacts.
 Choose **Go to contact** to open the highlighted person's record.
 
+In the family community, administrators can choose **Settings → Relationship
+names → Edit** to show words such as **Moushie** beside their English meanings.
+When adding a **Married to** connection, review the suggested parent links.
+Children who share a parent appear as siblings automatically.
+[Family words and relationships](./deploy/community.md#family-words-and-relationships)
+
 On a family profile, use **Milestones → Add** to record a marriage, reunion or
 another event with a second person. Include a date, place, story and links to
 videos or photo albums. Both profiles show the same shared event.
@@ -108,6 +114,26 @@ and separately shared community details stay unchanged.
 
 Contact and family views capitalize names for display, including all-uppercase
 imports, while preserving mixed-case spellings and the original source files.
+
+## Relationships and tags
+
+On a contact, select any combination of **Relationships**, such as **Extended family**
+and **Best friend**. Select one again to remove it. Removing the last one returns the
+contact to **Unrated**. Each filter counts the person once. The first selection sets
+the directory order, graph color and party suggestion weight. The CLI accepts the same
+ordered selection with `sg tier <id> extended-family,best` or `sg tier <id> none`.
+
+In **Add a tag**, type to find existing tags. Click a suggestion or use the arrow keys
+and Enter. Press Enter without highlighting a suggestion to add your own text.
+
+**Do not contact** displays a warning on the contact and saved guest lists and excludes
+the person from new party suggestions. Select it again to clear the warning. Existing
+guest lists and contact details stay intact.
+
+Use **Has Signal** when creating or editing a contact to record Signal availability
+without a phone number or username. Find these contacts with the **Signal** source
+filter or `has:signal`. A saved Signal account also counts. You can still add a
+username under **Social** and choose a preferred communication method separately.
 
 ## Network views
 

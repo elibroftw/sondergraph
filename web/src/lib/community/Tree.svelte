@@ -5,8 +5,9 @@
   import Icon from '../Icon.svelte'
   import RelationshipPath from '../RelationshipPath.svelte'
   import { isCousin } from '../cousins'
-  import { familyRelationships, relativeKind } from './kinship'
-  import { ancestorsOf, contactCard, layout, relationshipLabel, type Session, type Person } from './model'
+  import { connectionLabel, familyRelationships, relativeKind } from './kinship'
+  import { ancestorsOf, contactCard, layout, type Session, type Person } from './model'
+  import { connection, inferredSiblings } from './familyLinks'
 
   import Milestones from './Milestones.svelte'
   import type { Milestone } from './milestones'
@@ -44,8 +45,9 @@
     [p.profile.name, p.profile.occupation, p.profile.subregion, p.profile.place].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   const connections = $derived.by(() => {
     const known = new Set(session.links.filter(l => l.to === focus && isCousin(l.kind)).map(l => l.from))
-    return session.links.filter(l => l.to === focus ||
+    const direct = session.links.filter(l => l.to === focus ||
       (l.from === focus && (!isCousin(l.kind) || !known.has(l.to))))
+    return [...direct,...inferredSiblings(session.links,focus).map(id => connection(id,focus,'sibling'))]
   })
 
   function center(overview = false, animated = true) {
@@ -217,7 +219,7 @@
         <button class="connection" onclick={() => choose(other)}>
           <i class:blood={link.blood}></i>
           <Avatar name={people.get(other)?.profile.name ?? ''} size={32} />
-          <span>{people.get(other)?.profile.name}<small>{relationshipLabel(kind,
+          <span>{people.get(other)?.profile.name}<small>{connectionLabel(session,kind,
             people.get(other)?.profile.gender ?? session.contacts?.[other]?.gender)}</small></span>
           <Icon name="right" size={16} />
         </button>

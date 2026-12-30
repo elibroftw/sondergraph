@@ -151,9 +151,17 @@ export function isKnownSource(platform: string): boolean {
   return SOURCES.some((s) => s.value === platform.toLowerCase())
 }
 
+const singular: Record<string, string> = {
+  best: 'Best friend', close: 'Close friend', friend: 'Friend', acquaintance: 'Acquaintance',
+}
+
 export function tierLabel(tier: string): string {
-  const found = TIERS.find((t) => t.value === tier)
-  return found ? found.label : tier
+  return singular[tier] ?? TIERS.find(t => t.value === tier)?.label ?? tier
+}
+
+// Older servers and saved mobile documents have only the primary tier.
+export function tierFilters(person: { tier: string; tiers?: string[] }): string[] {
+  return person.tiers?.length ? person.tiers : [person.tier]
 }
 
 /**

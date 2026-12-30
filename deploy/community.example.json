@@ -4,6 +4,7 @@
   "founderId": "founder",
   "publicOrigin": "https://family.example.com",
   "defaultPage": "tree",
+  "relationshipNames": {},
   "memberFeatures": {
     "tree": true,
     "contactDetails": true,

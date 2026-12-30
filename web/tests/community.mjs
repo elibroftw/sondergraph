@@ -20,6 +20,7 @@ const folder = await mkdtemp(join(tmpdir(), 'sondergraph-family-'))
 const config = JSON.parse(await readFile('deploy/community.example.json', 'utf8'))
 config.publicOrigin = origin
 config.subregions={Vasai:['Chulne','Manickpur','Guru Nanak Nagar']}
+config.relationshipNames={'father.brother':'Kaka'}
 config.people[1].profile.whatsApp='+15550100009'
 config.milestones=[{firstId:'founder',secondId:'parent',title:'Reunion',date:'1995'}]
 for (let i = 0; i < 106; i++) {
@@ -127,6 +128,7 @@ try {
   assert.equal(await admin.locator('.workspace-heading .setup-back').count(),0)
   assert.deepEqual((await state(admin)).people, [])
   assert.equal((await state(admin)).milestones,null)
+  assert.equal((await state(admin)).relationshipNames,null)
   assert.equal((await post(admin,'referrals')).status(),403)
   assert.equal((await post(admin,'auth/start',{phone})).status(),403)
   assert.equal((await admin.request.post(origin + '/api/community/auth/start',{
@@ -145,6 +147,11 @@ try {
   await admin.locator('.community h1').click()
   assert.equal(await accountButton(admin).getAttribute('aria-expanded'),'false')
   assert.equal((await state(admin)).defaultPage,'tree')
+  assert.deepEqual((await state(admin)).relationshipNames,config.relationshipNames)
+  assert.match(await admin.locator('.community footer').innerText(),/Started by Alex Sample using Sondergraph/)
+  for (const bad of [{'not.a.relation':'X'},{'mother.sister':' '},{father:'x'.repeat(49)},{mother:null}])
+    assert.equal((await post(admin,'relationship-names',bad)).status(),400)
+  assert.ok((await post(admin,'relationship-names',{'father.sister':'Athu'})).ok())
   const health = await (await admin.request.get(origin+'/api/health')).json()
   assert.equal(health.workspace.root,join(folder,'admin-workspace'))
   assert.match(await admin.locator('.identity').innerText(),/Alex Sample\s+Administrator/)
@@ -202,7 +209,7 @@ try {
   await field(member,'Village or neighbourhood','Chulne')
   await field(member,'Shared WhatsApp number','+15550100003')
   await member.getByLabel('Who are you related to?').selectOption('founder')
-  await member.getByLabel('I am their').selectOption('marriage')
+  await member.getByLabel('My relationship to them').selectOption('marriage')
   await fits(member)
   await click(member,'Submit for approval')
   await member.getByText('Waiting for approval').waitFor()
@@ -293,6 +300,9 @@ try {
   assert.equal((await state(admin)).milestones.length,2)
   assert.equal((await post(member,'role',{id:chris,role:'advisor'})).status(),403)
   assert.equal((await post(member,'history',{city:'Vasai',text:'Denied'})).status(),403)
+  assert.equal((await post(member,'relationship-names',{})).status(),403)
+  assert.deepEqual((await state(member)).relationshipNames,{'father.sister':'Athu'})
+  assert.ok((await state(member)).links.some(l=>l.kind==='spouse' && l.from==='founder' && l.to===chris))
   assert.equal((await post(admin,'role',{id:'founder',role:'member'})).status(),400)
   await click(admin,'Manage')
   await admin.getByRole('combobox',{name:'Family member',exact:true}).selectOption(chris)
@@ -301,6 +311,7 @@ try {
   await admin.getByText('Role updated.').waitFor()
   await member.reload()
   await member.locator('.identity').getByText('Trusted advisor').waitFor()
+  assert.equal((await post(member,'relationship-names',{})).status(),403)
   await click(member,'Edit milestone Marriage')
   await member.getByRole('dialog').getByLabel('Story',{exact:true}).fill('A day to remember.')
   await click(member,'Remove link 2')
@@ -401,7 +412,7 @@ try {
   await login(app,otherPhone,request.phrase)
   await app.getByLabel('Already listed in the tree?').selectOption('parent')
   await app.getByLabel('Who are you related to?').selectOption('founder')
-  await app.getByLabel('I am their').selectOption('parent')
+  await app.getByLabel('My relationship to them').selectOption('parent')
   await click(app,'Submit for approval')
   await app.getByText('Waiting for approval').waitFor()
   await click(admin,'Refresh requests')
@@ -556,6 +567,7 @@ try {
   assert.equal(account.people[0].id,account.myId)
   assert.deepEqual(account.links,[])
   assert.equal(account.history,null)
+  assert.equal(account.relationshipNames,null)
   assert.equal(account.milestones,null)
   assert.equal(await noTree.getByRole('button',{name:'Tree',exact:true}).count(),0)
   await accountAction(noTree,'Settings')

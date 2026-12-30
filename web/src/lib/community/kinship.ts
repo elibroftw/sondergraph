@@ -1,5 +1,6 @@
 import { isCousin } from '../cousins'
 import { genderCode, relationshipLabel, type Link, type Session } from './model'
+import { roleKey } from './relationshipNames'
 
 type Step = { kind: string; gender: string }
 
@@ -20,6 +21,7 @@ function describe(path: Step[]) {
   const kinds = path.map(step => step.kind).join('/')
   const label = (step: Step) => {
     if (isCousin(step.kind)) return cousin(step.kind === 'maternal-cousin' ? 'F' : 'M')
+    if (step.kind === 'spouse') return step.gender === 'M' ? 'Husband' : step.gender === 'F' ? 'Wife' : 'Spouse'
     return relationshipLabel(step.kind, step.gender)
   }
 
@@ -40,6 +42,21 @@ function describe(path: Step[]) {
   return path.map(label).join("'s ")
 }
 
+function namedRelationship(path: Step[], names: Session['relationshipNames'], english = describe(path)) {
+  const key = path.map(roleKey).join('.')
+  let name = names?.[key]
+  if (!name && path.map(s => s.kind).join('/') === 'parent/sibling/child') {
+    const side = path[0].gender
+    name = names?.[side === 'F' ? 'maternal-cousin' : side === 'M' ? 'paternal-cousin' : 'cousin']
+  }
+  return name && name !== english ? name + ' · ' + english : english
+}
+
+export function connectionLabel(session: Session, kind: string, gender?: string | null) {
+  const step = {kind,gender:genderCode(gender)}
+  return namedRelationship([step],session.relationshipNames,relationshipLabel(kind,gender))
+}
+
 // Keep the original links for drawing, even when two steps collapse into one
 // word such as "sibling" in a relationship label.
 export function familyPaths(root: string, links: Link[]) {
@@ -56,13 +73,14 @@ export function familyPaths(root: string, links: Link[]) {
 
   const previous = new Map<string, { from: string; kind: string; link: Link }>()
   const queue = [root]
-  // Resolve ancestry before taking shortcuts through a spouse, generic blood
-  // link or reverse cousin link. Each pass visits a person at most once.
-  for (const lineageOnly of [true, false]) {
+  // Prefer lineage, then direct marriages into that lineage. A generic
+  // connection to an aunt's husband should not hide the specific relationship.
+  for (const pass of ['lineage','spouses','other']) {
     for (const from of queue) {
       for (const { id, kind, link } of neighbours.get(from) ?? []) {
         if (id === root || previous.has(id)) continue
-        if (lineageOnly) {
+        if (pass === 'spouses' && kind !== 'spouse') continue
+        if (pass === 'lineage') {
           // Go up to a common ancestor and then down. Going back up through
           // a child would also walk into a co-parent's unrelated branch.
           if (!['parent','child','sibling'].includes(kind)) continue
@@ -94,7 +112,7 @@ export function familyPaths(root: string, links: Link[]) {
 export function familyRelationships(session: Session) {
   const genders = new Map(session.people.map(p =>
     [p.id, genderCode(p.profile.gender ?? session.contacts?.[p.id]?.gender)]))
-  const links = session.links.filter(l => genders.has(l.from) && genders.has(l.to))
+  const links = session.links.filter(l => l.kind !== 'partner' && genders.has(l.from) && genders.has(l.to))
   const { previous, pathTo } = familyPaths(session.myId, links)
   const labels = new Map([[session.myId, 'You']])
   const descriptions = new Map<string, Step[]>()
@@ -106,11 +124,15 @@ export function familyRelationships(session: Session) {
       ? [...path.slice(0,-1), {...step,kind:'sibling'}]
       : [...path,step]
     descriptions.set(id, next)
-    labels.set(id, describe(next))
+    labels.set(id, namedRelationship(next, session.relationshipNames))
   }
   // Prefer a side recorded explicitly from this viewer's perspective.
   for (const { from, to, kind } of links) {
-    if (to === session.myId && isCousin(kind)) labels.set(from, describe([{kind, gender:genders.get(from)!}]))
+    if (to === session.myId && isCousin(kind)) {
+      const explicit = [{kind,gender:genders.get(from)!}]
+      labels.set(from,namedRelationship(explicit,session.relationshipNames))
+      descriptions.set(from,explicit)
+    }
   }
-  return { labels, pathTo }
+  return { labels, pathTo, descriptions }
 }

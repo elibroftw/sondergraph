@@ -125,11 +125,17 @@ public sealed class MergeServiceTests : IDisposable
     public void The_survivors_relationship_rating_wins()
     {
         // The user already decided how close this person is; a merge must not downgrade it.
-        _store.Save(Load("example-handle") with { Tier = ContactTier.Best });
+        _store.Save(Load("example-handle") with
+        {
+            Tiers = [ContactTier.Best, ContactTier.Friend], DoNotContact = true, SignalMarked = true,
+        });
 
         _service.Merge("example-person", "example-handle");
 
         Assert.Equal(ContactTier.Friend, Load("example-person").Tier);
+        Assert.Equal([ContactTier.Friend, ContactTier.Best], Load("example-person").Tiers);
+        Assert.True(Load("example-person").DoNotContact);
+        Assert.True(Load("example-person").SignalMarked);
     }
 
     [Fact]

@@ -115,7 +115,7 @@
           </select>
         </label>
         {#if relativeId === '+'}<label>Relative’s name<input required maxlength="100" bind:value={newRelative} /></label>{/if}
-        <label>I am their
+        <label>My relationship to them
           <select bind:value={relation}>
             {#each Object.keys(relations) as key}<option value={key}>{relationshipLabel(key,profile.gender)}</option>{/each}
           </select>

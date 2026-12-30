@@ -241,6 +241,8 @@ public static partial class SondergraphEndpoints
         // Marks a record as "not a contact". The record is kept: suppression is a judgement
         // about the person, and a re-import would recreate anything actually deleted.
         api.MapPatch("/people/{id}/not-a-contact", PatchNotAContact);
+        api.MapPatch("/people/{id}/do-not-contact", PatchDoNotContact);
+        api.MapPatch("/people/{id}/signal", PatchSignal);
         api.MapPatch("/people/{id}/me", PatchIsMe);
         api.MapPatch("/people/{id}/known-through", PatchKnownThrough);
 
@@ -303,6 +305,8 @@ public static partial class SondergraphEndpoints
     private sealed record GenderRequest(string? Gender);
 
     private sealed record NotAContactRequest(bool NotAContact);
+    private sealed record DoNotContactRequest(bool? DoNotContact);
+    private sealed record SignalRequest(bool? HasSignal);
 
     private sealed record IsMeRequest(bool IsMe);
 
@@ -335,6 +339,34 @@ public static partial class SondergraphEndpoints
 
         return changed.IsOk
             ? Results.Ok(new { personId = id, kind = PersonDocument.KindToWire(kind) })
+            : Problem(changed.Code, changed.Message, changed.Hint);
+    }
+
+    private static IResult PatchSignal(WorkspaceProvider provider, string id, SignalRequest request)
+    {
+        if (request.HasSignal is not bool value)
+            return Results.BadRequest(new { error = "Specify whether the contact has Signal." });
+
+        var store = provider.Store();
+        if (!store.IsOk) return Problem(store.Code, store.Message, store.Hint);
+        var changed = new PersonEditor(store.ValueOrThrow()).SetSignal(id, value);
+        return changed.IsOk
+            ? Results.Ok(new { personId = id, signalMarked = value })
+            : Problem(changed.Code, changed.Message, changed.Hint);
+    }
+
+    private static IResult PatchDoNotContact(WorkspaceProvider provider, string id, DoNotContactRequest request)
+    {
+        if (request.DoNotContact is not bool value)
+        {
+            return Results.BadRequest(new { error = "Specify whether to mark this person as do not contact." });
+        }
+
+        var store = provider.Store();
+        if (!store.IsOk) return Problem(store.Code, store.Message, store.Hint);
+        var changed = new PersonEditor(store.ValueOrThrow()).SetDoNotContact(id, value);
+        return changed.IsOk
+            ? Results.Ok(new { personId = id, doNotContact = value })
             : Problem(changed.Code, changed.Message, changed.Hint);
     }
 
@@ -708,7 +740,7 @@ public static partial class SondergraphEndpoints
                 label = g.Label,
                 unrecorded = g.Unrecorded,
                 count = g.Count,
-                people = g.People.Select(p => new { id = p.Id, name = p.Name }),
+                people = g.People.Select(p => new { id = p.Id, name = p.Name, doNotContact = p.DoNotContact }),
             }),
         });
     }
@@ -790,6 +822,7 @@ public static partial class SondergraphEndpoints
                 id = s.Person.Id,
                 name = s.Person.Name,
                 tier = PersonDocument.TierToWire(s.Person.Tier),
+                tiers = s.Person.Tiers.Select(PersonDocument.TierToWire),
                 tierLabel = PersonDocument.DescribeTier(s.Person.Tier),
                 gender = s.Person.Gender,
                 distanceKm = s.DistanceKm is { } km ? Math.Round(km) : (double?)null,
@@ -991,8 +1024,15 @@ public static partial class SondergraphEndpoints
                 .SelectMany(p => p.Sources)
                 .GroupBy(s => s, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase),
+            tags = people.SelectMany(p => p.Tags)
+                .Where(TagGraph.IsMeaningful)
+                .GroupBy(t => t.Trim(), StringComparer.Ordinal)
+                .OrderByDescending(g => g.Count())
+                .ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
+                .Select(g => g.Key),
             tiers = people
-                .GroupBy(p => PersonDocument.TierToWire(p.Tier))
+                .SelectMany(p => p.RelationshipFilters)
+                .GroupBy(PersonDocument.TierToWire)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase),
         });
     }
@@ -1278,18 +1318,21 @@ public static partial class SondergraphEndpoints
         string? Name,
         List<string>? Phones,
         List<string>? Emails,
-        List<AccountRequest>? Accounts);
+        List<AccountRequest>? Accounts,
+        bool HasSignal = false);
 
-    private sealed record TierRequest(string? Tier);
-    private sealed record TagsRequest(List<string>? Add, List<string>? Remove);
+    private sealed record TierRequest(string? Tier, List<string>? Tiers);
+    private sealed record TagsRequest(List<string>? Add, List<string>? Remove, bool PreserveSpelling = false);
     private sealed record LocationRequest(string? Place, string? Kind, string? Note, bool Remove);
 
     private static IResult PatchTier(WorkspaceProvider provider, string id, TierRequest request)
     {
-        if (!PersonDocument.TryParseTierInput(request.Tier, out var tier))
+        // Older clients send a single tier. A new client can also clear the list with [].
+        if ((request.Tier is null) == (request.Tiers is null)
+            || !PersonDocument.TryParseTiers(request.Tiers ?? [request.Tier!], out var tiers))
         {
             return Results.Json(
-                new { error = $"Unknown tier '{request.Tier}'.", code = nameof(ErrorCode.Unknown) },
+                new { error = "Choose valid relationships or clear the selection.", code = nameof(ErrorCode.Unknown) },
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
@@ -1299,10 +1342,11 @@ public static partial class SondergraphEndpoints
             return Problem(store.Code, store.Message, store.Hint);
         }
 
-        var changed = new PersonEditor(store.ValueOrThrow()).SetTier(id, tier);
+        var changed = new PersonEditor(store.ValueOrThrow()).SetTiers(id, tiers);
 
         return changed.IsOk
-            ? Results.Ok(new { personId = id, tier = PersonDocument.TierToWire(tier) })
+            ? Results.Ok(new { personId = id, tier = PersonDocument.TierToWire(tiers.FirstOrDefault()),
+                tiers = tiers.Select(PersonDocument.TierToWire) })
             : Problem(changed.Code, changed.Message, changed.Hint);
     }
 
@@ -1319,7 +1363,7 @@ public static partial class SondergraphEndpoints
 
         foreach (var tag in request.Add ?? [])
         {
-            last = editor.AddTag(id, tag);
+            last = editor.AddTag(id, tag, request.PreserveSpelling);
             if (!last.IsOk) break;
         }
 
@@ -1542,7 +1586,7 @@ public static partial class SondergraphEndpoints
             .ToList();
 
         var created = new PersonCreator(store.ValueOrThrow())
-            .Create(request.Name, request.Phones, request.Emails, accounts);
+            .Create(request.Name, request.Phones, request.Emails, accounts, hasSignal: request.HasSignal);
 
         if (!created.IsOk)
         {
@@ -1980,6 +2024,7 @@ public static partial class SondergraphEndpoints
         id = person.Id,
         name = person.Name,
         tier = PersonDocument.TierToWire(person.Tier),
+        tiers = person.Tiers.Select(PersonDocument.TierToWire),
         tierLabel = PersonDocument.DescribeTier(person.Tier),
         preferred = person.PreferredChannel,
         preferredLabel = PreferredChannels.Display(person.PreferredChannel),
@@ -1990,6 +2035,8 @@ public static partial class SondergraphEndpoints
         friendsWith = person.FriendsWith,
         needsFixing = person.NeedsFixing,
         notAContact = person.NotAContact,
+        doNotContact = person.DoNotContact,
+        hasSignal = person.HasSignal,
         isMe = person.IsMe,
         kind = PersonDocument.KindToWire(person.Kind),
         kindLabel = PersonDocument.DescribeKind(person.Kind),
@@ -2021,6 +2068,7 @@ public static partial class SondergraphEndpoints
         name = person.Name,
         aliases = person.Aliases,
         tier = PersonDocument.TierToWire(person.Tier),
+        tiers = person.Tiers.Select(PersonDocument.TierToWire),
         tierLabel = PersonDocument.DescribeTier(person.Tier),
         preferred = person.PreferredChannel,
         preferredLabel = PreferredChannels.Display(person.PreferredChannel),
@@ -2045,6 +2093,8 @@ public static partial class SondergraphEndpoints
 
         needsFixing = person.NeedsFixing,
         notAContact = person.NotAContact,
+        doNotContact = person.DoNotContact,
+        hasSignal = person.HasSignal,
         isMe = person.IsMe,
         kind = PersonDocument.KindToWire(person.Kind),
         kindLabel = PersonDocument.DescribeKind(person.Kind),

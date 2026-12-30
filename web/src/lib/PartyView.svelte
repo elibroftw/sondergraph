@@ -3,6 +3,7 @@
   import Avatar from './Avatar.svelte'
   import SetupBack from './SetupBack.svelte'
   import { api, ApiError } from './api'
+  import { tierFilters, tierLabel } from './format'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -15,12 +16,13 @@
     venue: string | null
     count: number
     missing: string[]
-    groups: { label: string; unrecorded: boolean; count: number; people: { id: string; name: string }[] }[]
+    groups: { label: string; unrecorded: boolean; count: number; people: { id: string; name: string; doNotContact?: boolean }[] }[]
   }
   type Suggestion = {
     id: string
     name: string
-    tierLabel: string
+    tier: string
+    tiers?: string[]
     gender: string | null
     distanceKm: number | null
     weight: number
@@ -260,7 +262,9 @@
               {#each invited as guest (guest.id)}
                 <li>
                   <Avatar name={guest.name} size={32} />
-                  <span class="party-guest-name">{guest.name}<small>{guest.label}</small></span>
+                  <span class="party-guest-name">{guest.name}<small>{guest.label}</small>
+                    {#if guest.doNotContact}<strong class="contact-warning">Do not contact</strong>{/if}
+                  </span>
                   <button onclick={() => remove(guest.id)} title="Remove" aria-label="Remove {guest.name}"><Icon name="close" size={16} /></button>
                 </li>
               {/each}
@@ -283,7 +287,7 @@
                 <li>
                   <Avatar name={person.name} size={32} />
                   <span class="party-guest-name">{person.name}
-                    <small>{[person.tierLabel === '-' ? 'Unrated' : person.tierLabel, person.gender,
+                    <small>{[tierFilters(person).map(tierLabel).join(', '), person.gender,
                       person.distanceKm !== null ? person.distanceKm + ' km' : null].filter(Boolean).join(' · ')}</small>
                   </span>
                   <button class="accept" onclick={() => accept(person)} title="Add" aria-label="Add {person.name}">

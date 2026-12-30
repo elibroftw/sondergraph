@@ -3,12 +3,15 @@
   import Avatar from '../Avatar.svelte'
   import Icon from '../Icon.svelte'
   import { community, type Session } from './model'
+  import { canMarry, selectedChildren } from './familyLinks'
+  import SharedChildren from './SharedChildren.svelte'
   import { cleanMilestone, type Milestone, type MilestoneLink } from './milestones'
 
   let {session,reload}:{session:Session; reload:()=>Promise<void>} = $props()
   const kinds = ['Marriage','Engagement','Anniversary','First meeting','Reunion','Adoption']
   const months = Array.from({length:12},(_,i)=>new Date(2000,i,1).toLocaleString(undefined,{month:'long'}))
   let dialog:HTMLDialogElement
+  let form: HTMLFormElement
   let original = $state<Milestone>()
   let first = $state('')
   let second = $state('')
@@ -22,6 +25,8 @@
   let media = $state<MilestoneLink[]>([])
   let error = $state('')
   let busy = $state(false)
+  let connect = $state(true)
+  const offerMarriage = $derived(!original && kind === 'Marriage' && !!second && canMarry(session.links,first,second))
   const name = $derived(session.people.find(p=>p.id===first)?.profile.name ?? '')
   const others = $derived(session.people.filter(p=>p.id!==first).sort((a,b)=>a.profile.name.localeCompare(b.profile.name)))
   const connected = $derived(new Set(session.links.filter(l=>l.from===first || l.to===first)
@@ -32,6 +37,7 @@
     first=personId
     second=partnerId
     original=item
+    connect=true
     title=item?.title ?? 'Marriage'
     kind=kinds.includes(title) ? title : ''
     const parts=item?.date.split('-') ?? []
@@ -56,7 +62,7 @@
       const item = remove ? original : cleanMilestone({
         id:original?.id ?? '',firstId:first,secondId:second,title:kind || title,date,place,story,media
       })
-      await community('milestone',{item,remove})
+      await community('milestone',{item,remove,connectMarriage:offerMarriage && connect,sharedChildren:selectedChildren(form)})
       await reload()
       dialog?.close()
     } catch (e) {
@@ -76,7 +82,7 @@
     <h2 id="milestone-title">{original ? 'Edit milestone' : 'Add milestone'}</h2>
     <button aria-label="Close milestone" disabled={busy} onclick={()=>dialog.close()}><Icon name="close"/></button>
   </header>
-  <form onsubmit={e=>{e.preventDefault(); void save()}}>
+  <form bind:this={form} onsubmit={e=>{e.preventDefault(); void save()}}>
     <div class="pair">
       <div class="person"><Avatar {name} size={32}/><strong>{name}</strong></div>
       <label>With
@@ -104,6 +110,12 @@
       </label>
       {#if !kind}<label>Milestone title<input required maxlength="100" bind:value={title} placeholder="Started a family business" /></label>{/if}
     </div>
+    {#if offerMarriage}
+      <label class="family-check"><input type="checkbox" bind:checked={connect}/>Add a “Married to” connection in the tree</label>
+      {#if connect}
+        <SharedChildren people={session.people} links={session.links} from={first} to={second} kind="spouse"/>
+      {/if}
+    {/if}
     <fieldset>
       <legend>When</legend>
       <div class="date">
@@ -132,7 +144,7 @@
         </div>
       {/each}
     </section>
-    <small>Visible on both profiles to everyone with tree access. Links open externally. This won’t change the family connections.</small>
+    <small>Visible on both profiles to everyone with tree access. Editing or deleting a milestone leaves tree connections in place.</small>
     {#if error}<div role="alert">{error}</div>{/if}
     <div class="actions">
       {#if original}<button class="remove" type="button" disabled={busy} onclick={()=>save(true)}>Delete milestone</button>{/if}

@@ -66,6 +66,7 @@ internal static class CommunityEndpoints
         AncestorNotes.Map(api, writes);
         writes.MapPost("/profile", SaveProfile);
         writes.MapPost("/history", SaveHistory);
+        writes.MapPost("/relationship-names", SaveRelationshipNames).WithMetadata(new CommunityBodyLimit(64 * 1024));
         writes.MapPost("/milestone", SaveMilestone).WithMetadata(new CommunityBodyLimit(64 * 1024));
         writes.MapPost("/role", SetRole);
         writes.MapPost("/remove-member", RemoveMember);
@@ -113,7 +114,8 @@ internal static class CommunityEndpoints
         return Results.Ok();
     }
 
-    private sealed record MilestoneRequest(Milestone Item, bool Remove = false);
+    private sealed record MilestoneRequest(Milestone Item, bool Remove = false, bool ConnectMarriage = false,
+        string[]? SharedChildren = null);
 
     private static IResult SaveMilestone(CommunitySession session, MilestoneRequest request)
     {
@@ -123,6 +125,8 @@ internal static class CommunityEndpoints
         if (string.IsNullOrEmpty(item.Id) && !request.Remove)
         {
             item = item.Clean(data) with { Id = CommunityData.NewId() };
+            if (request.ConnectMarriage && item.Title == "Marriage")
+                data.Connect(new(item.FirstId, item.SecondId, "spouse"), request.SharedChildren);
             data.Milestones.Add(item);
         }
         else
@@ -134,6 +138,16 @@ internal static class CommunityEndpoints
         }
         session.Save();
         return Results.Ok(new { item.Id });
+    }
+
+    private static IResult SaveRelationshipNames(CommunitySession session, Dictionary<string, string> names)
+    {
+        session.RequireAdmin();
+        if (!CommunityConfig.ValidRelationshipNames(names))
+            throw new CommunityError("Choose up to 100 relationships and use 1–48 characters per name.");
+        session.Data.RelationshipNames = names.ToDictionary(entry => entry.Key, entry => entry.Value.Trim());
+        session.Save();
+        return Results.Ok();
     }
 
     private sealed record HistoryRequest(string City, string? Text);
@@ -155,8 +169,10 @@ internal static class CommunityEndpoints
 
     // Keep the private workspace out of public profiles, member sessions and seed exports.
     private sealed record ContactMatch(string Id, string? Gender);
-    private static Dictionary<string, ContactMatch>? Matches(CommunitySession session, WorkspaceProvider provider)
+    private static Dictionary<string, ContactMatch>? Matches(CommunitySession session, WorkspaceProvider provider,
+        out string? localOwner)
     {
+        localOwner = null;
         var store = provider.Store();
         if (!store.IsOk) return null;
         var all = store.ValueOrThrow().ListAll(out _);
@@ -167,6 +183,7 @@ internal static class CommunityEndpoints
         var numbers = new Dictionary<string, Core.Person>();
         foreach (var person in all.ValueOrThrow())
         {
+            if (session.Preview && person.IsMe) localOwner = person.Name;
             ids[person.Id] = person;
             foreach (var familyId in person.FamilyProfiles) profiles.TryAdd(familyId, person);
             names.TryAdd(person.Name.Trim(), person);
@@ -203,9 +220,14 @@ internal static class CommunityEndpoints
             .Select(p => features!.ContactDetails || p.Id == me!.PersonId
                 ? p : p with { Profile = p.Profile with { WhatsApp = null, Messenger = null } })
             .ToArray();
+        string? localOwner = null;
+        var contacts = admin ? Matches(s, provider, out localOwner) : null;
+        var author = s.Config.Author;
+        if (author.Equals("Community admin", StringComparison.OrdinalIgnoreCase) && features?.Tree == true)
+            author = s.Data.Find(s.Config.FounderId).Profile.Name;
         return Results.Ok(new
         {
-            s.Config.Name, s.Config.Author, s.Preview, s.Facebook, admin,
+            s.Config.Name, author, s.Preview, s.Facebook, admin,
             hub = s.HubMode, personal = Hub.IsPersonal(http),
             s.Config.DefaultPage, features, memberFeatures = admin ? s.Config.MemberFeatures : null,
             publicOrigin = s.Preview ? s.Config.PublicOrigin : null,
@@ -217,8 +239,9 @@ internal static class CommunityEndpoints
             people,
             s.Config.Subregions,
             history = features?.Tree == true ? s.Data.History : null,
+            relationshipNames = features?.Tree == true ? s.Data.RelationshipNames ?? s.Config.RelationshipNames : null,
             milestones = features?.Tree == true ? s.Data.Milestones : null,
-            contacts = admin ? Matches(s, provider) : null,
+            contacts, localOwner,
             manager,
             roles = manager ? s.Data.Accounts.ToDictionary(a => a.PersonId,
                 a => a.PersonId == s.Config.FounderId ? "admin" : a.Advisor ? "advisor" : "member") : null,
@@ -238,12 +261,12 @@ internal static class CommunityEndpoints
     private sealed record PhraseRequest(string Phrase);
     private sealed record JoinRequest(string Phrase, Profile Profile, string? ClaimId, string? RelativeId,
         string? NewRelative, string Relation);
-    private sealed record Decision(string Id, bool Approve);
+    private sealed record Decision(string Id, bool Approve, string[]? SharedChildren = null);
     private sealed record ProfileRequest(string? Id, Profile Profile, bool Create);
     // Keep private IDs separate from shared profiles. No notes, tags, emails or account data.
     private sealed record ContactRequest(string Name, string? WhatsApp, string RelativeId, string Relation,
-        string? ContactId = null, string? Gender = null);
-    private sealed record ConnectionRequest(Connection Link, bool Remove);
+        string? ContactId = null, string? Gender = null, string[]? SharedChildren = null);
+    private sealed record ConnectionRequest(Connection Link, bool Remove, string[]? SharedChildren = null);
     private sealed record IdRequest(string Id);
 
     private static Referral Applicant(CommunitySession session, string phrase)
@@ -299,7 +322,7 @@ internal static class CommunityEndpoints
         session.RequireManager();
         var data = session.Data;
         var entry = data.Queue.Find(a => a.Id == request.Id) ?? throw new CommunityError("Request already handled.", 409);
-        if (request.Approve) data.Approve(entry, session.Member.PersonId);
+        if (request.Approve) data.Approve(entry, session.Member.PersonId, request.SharedChildren);
         data.Queue.Remove(entry);
         session.Save();
         return Results.Ok();
@@ -396,7 +419,7 @@ internal static class CommunityEndpoints
             data.PrivateContacts[id] = contactId;
         }
         data.AddPerson(new(id, profile), session.Member.PersonId);
-        data.AddLink(edge);
+        data.Connect(edge, request.SharedChildren);
         session.Save();
         return Results.Ok(new { id });
     }
@@ -406,7 +429,7 @@ internal static class CommunityEndpoints
         session.RequireManager();
         if (request.Link == null) throw new CommunityError("Choose a connection.");
         if (request.Remove) session.Data.Links.Remove(request.Link);
-        else session.Data.AddLink(request.Link);
+        else session.Data.Connect(request.Link, request.SharedChildren);
         session.Save();
         return Results.Ok();
     }
@@ -418,7 +441,7 @@ internal static class CommunityEndpoints
             throw new CommunityError("You cannot add your own profile to contacts.");
         var profile = session.Data.Find(request.Id).Profile;
         var store = provider.Store().ValueOrThrow();
-        var matches = Matches(session, provider) ?? throw new CommunityError("Cannot check your contacts.", 503);
+        var matches = Matches(session, provider, out _) ?? throw new CommunityError("Cannot check your contacts.", 503);
         if (matches.ContainsKey(request.Id))
             throw new CommunityError("A matching name or number is already in your personal contacts.", 409);
         var result = new People.PersonCreator(store).Create(profile.Name,

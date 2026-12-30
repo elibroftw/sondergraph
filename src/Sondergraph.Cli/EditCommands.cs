@@ -41,12 +41,12 @@ internal static class EditCommands
 
         if (personArg is null || value is null)
         {
-            Console.Error.WriteLine("sg: usage: sg tier <person|id> <tier>");
+            Console.Error.WriteLine("sg: usage: sg tier <person|id> <tier>[,<tier>...]");
             Console.Error.WriteLine($"sg: tiers: {string.Join(", ", TierChoices.Select(t => t.Name))}");
             return ExitCode.Usage;
         }
 
-        if (!PersonDocument.TryParseTierInput(value, out var tier))
+        if (!PersonDocument.TryParseTiers(value.Split(','), out var tiers))
         {
             Console.Error.WriteLine($"sg: unknown tier '{value}'.");
             Console.Error.WriteLine($"sg: tiers: {string.Join(", ", TierChoices.Select(t => t.Name))}");
@@ -55,7 +55,7 @@ internal static class EditCommands
 
         return WithPerson(workspaceArg, personArg, "sg tier", (editor, store, person) =>
         {
-            var result = editor.SetTier(person.Id, tier);
+            var result = editor.SetTiers(person.Id, tiers);
 
             if (!result.IsOk)
             {
@@ -64,9 +64,9 @@ internal static class EditCommands
             }
 
             Console.WriteLine(
-                tier == ContactTier.Unknown
+                tiers.Length == 0
                     ? $"Cleared the relationship for {person.Name}."
-                    : $"{person.Name} is now {PersonDocument.DescribeTier(tier)}.");
+                    : $"{person.Name} is now {string.Join(", ", tiers.Select(PersonDocument.DescribeTier))}.");
 
             return ExitCode.Success;
         });

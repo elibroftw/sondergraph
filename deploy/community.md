@@ -39,6 +39,51 @@ to search an address book from another device. The picker reads names and number
 locally. Only the fields confirmed with **Add to tree** are submitted. Use **New
 connection** for someone already in the tree.
 
+## Family words and relationships
+
+In the family community, open your account menu and select **Settings → Relationship
+names → Edit**. The administrator can choose the Marathi or Portuguese suggestions,
+edit individual words in any script, or add another relationship. **Save names**
+applies the list to everyone in this tree. A card might read **Moushie · Mother's
+Sister** for you and **Mother** for her daughter. Clear an entry to use English.
+
+To configure the initial terms, add a top-level `relationshipNames` object.
+Keys follow the relationship from each viewer. For example, `mother.sister.husband`
+requires a mother, her sister and a marriage to a man. Unknown genders stay neutral.
+The Marathi suggestions use one family's spellings. Regional terms vary.
+
+```json
+{
+  "relationshipNames": {
+    "mother.sister": "Moushie",
+    "mother.sister.husband": "Mousha",
+    "mother.brother": "Mama",
+    "father.sister": "Athu",
+    "father.brother": "Kaka"
+  }
+}
+```
+
+The tree inherits the configured words until an administrator saves a list in
+Settings. An empty saved list restores English. Downloads include the effective
+list. Each community can store up to 100 names of up to 48 characters each.
+
+Choose **Married to** for spouses and **Relative by marriage** for a less specific
+in-law connection. Older `partner` links appear as unconfirmed. Under **Manage**,
+select one person, choose **Review marriage**, check the proposed links and choose
+**Add connection** to confirm. Use **Unlink** to remove an incorrect connection.
+
+When each spouse has just one recorded marriage, the form preselects children of
+either spouse who have exactly one recorded biological parent and no adoptive
+parent. The same rule applies when adding a child later. Clear any suggestions
+that do not apply before saving. **These parent links affect ancestry and access
+to encrypted family notes.** Review them in **Manage**. Removing a marriage
+leaves recorded parent links in place. Correct parent links individually.
+
+Children who share a biological parent appear in one another’s **Connections**
+as brother, sister or sibling. The path goes through their parent. These inferred
+relationships update automatically when you change the parent links.
+
 ## 1. Prepare the configuration
 
 This guide uses a standalone container per family. To host multiple families in one
@@ -61,12 +106,15 @@ separate. No existing contacts are uploaded or synchronized automatically.
 - Set `name` for the title, `author` for the public footer and `publicOrigin` to the
   exact HTTPS origin, for example `https://family.example.com`, with no trailing slash.
   Use the same hostname in DNS and Caddy. Both the title and the author are public.
+  If the author is the default `Community admin`, the footer uses the founder’s
+  name for signed-in viewers with tree access. In a private workspace it can also
+  use the contact marked **This is me**. That fallback stays out of the export.
 - Give each person a unique stable `id`. Set `founderId` to the administrator's id.
   Profiles require `name` and may include `occupation`, `place`, `about`, `whatsApp`
   and `messenger`. Share contact details only with permission. Login numbers are
   private unless the member also enters them in the shared profile.
 - Each link has `from`, `to` and `kind`. For `parent` and `adoptive` the parent is
-  `from` and child is `to`. Other choices are `sibling`, `blood`, `partner`,
+  `from` and child is `to`. Other choices are `sibling`, `blood`, `spouse` (married),
   `marriage`, `community`, `maternal-cousin` and `paternal-cousin`. For a cousin,
   `from` is the cousin on the mother's or father's side of `to`. The reverse side
   can be recorded independently. Neither creates an ancestor. The server rejects
@@ -306,9 +354,11 @@ tokens. Opening a link sends the visitor to the external site.
 
 The event appears on both profiles in chronological order. Select the other
 person’s name to move to their profile. Editing or deleting from either side
-updates both. Recording a historical event does not add a present-day family
-connection or grant access to encrypted notes. Removing a connection keeps
-the history. Removing a person also removes their shared milestones.
+updates both. When adding a **Marriage** milestone, review the preselected
+**Married to** connection and shared children. Uncheck the connection to record
+only the event. Editing or deleting a milestone leaves family connections in
+place. Removing a connection keeps the history. Removing a person also removes
+their shared milestones.
 
 A downloaded family configuration includes shared milestones. A new site can
 also seed a `milestones` array using the IDs in `people`. Dates accept

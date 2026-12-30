@@ -3,7 +3,7 @@
   import Brand from './lib/Brand.svelte'
   import AccountMenu from './lib/community/AccountMenu.svelte'
   import { api, ApiError, type Health, type PersonDetail, type PersonSummary, type Stats } from './lib/api'
-  import { people as peopleLabel, platformHue, platformLabel, resolvePlatform, SOURCES, TIERS, tierHue } from './lib/format'
+  import { people as peopleLabel, platformHue, platformLabel, resolvePlatform, SOURCES, TIERS, tierFilters, tierHue, tierLabel } from './lib/format'
   import Avatar from './lib/Avatar.svelte'
   import Icon from './lib/Icon.svelte'
   import StatsStrip from './lib/StatsStrip.svelte'
@@ -479,7 +479,7 @@
                 <i class:unrated={option.value === 'unknown'} style:--hue={tierHue(option.value)}></i>
               {/if}
               {option.label}
-              {#if stats && (!onDevice || option.value === 'all')}
+              {#if stats}
                 <span>{(option.value === 'all' ? stats.people : stats.tiers[option.value] ?? 0).toLocaleString()}</span>
               {/if}
             </button>
@@ -572,11 +572,12 @@
               </p>
             {:else}
               <div class="column-names" aria-hidden="true">
-                <span>Name</span><span>Relationship</span><span>Sources</span><span>Contact</span>
+                <span>Name</span><span>Relationships</span><span>Sources</span><span>Contact</span>
               </div>
               <ul>
                 {#each contacts as person (person.id)}
                   {@const accounts = person.accounts.slice(0, 3)}
+                  {@const sources = new Set(accounts.map(a => a.platform.toLowerCase()).concat(person.hasSignal ? ['signal'] : []))}
                   <li>
                     <button
                       class:selected={person.id === selectedId}
@@ -589,19 +590,21 @@
                       </span>
 
                       <span class="relationship">
-                        <span class="tier" class:unrated={person.tierLabel === '-'} style:--hue={tierHue(person.tier)}>
-                          {person.tierLabel === '-' ? 'Unrated' : person.tierLabel}
-                        </span>
+                        {#if person.doNotContact}<strong class="contact-warning">Do not contact</strong>{/if}
+                        {#each tierFilters(person) as value (value)}
+                          <span class="tier" class:unrated={value === 'unknown'} style:--hue={tierHue(value)}>
+                            {tierLabel(value)}
+                          </span>
+                        {/each}
                       </span>
 
                       <span class="sources">
-                        {#each [...new Set(accounts.map(a => a.platform))] as source (source)}
-                          {@const count = accounts.filter(a => a.platform === source).length}
-                          {@const key = source.toLowerCase()}
+                        {#each sources as source (source)}
+                          {@const count = accounts.filter(a => a.platform.toLowerCase() === source).length}
                           <span class="source" title={source} style:--hue={platformHue(source)}>
-                            {#if key === 'instagram' || key === 'linkedin'}
-                              <Icon name={key} size={14} />
-                            {:else if key === 'vcard'}
+                            {#if source === 'instagram' || source === 'linkedin'}
+                              <Icon name={source} size={14} />
+                            {:else if source === 'vcard'}
                               <Icon name="book" size={15} />
                             {/if}
                             {platformLabel(source)}{count > 1 ? ' ×' + count : ''}
@@ -644,7 +647,7 @@
               {#if detailLoading}
                 <p class="muted">Loading…</p>
               {:else if selected}
-                  <PersonPanel person={selected} onfamily={addToFamily} onchanged={refreshAfterEdit} onselect={selectPerson} ondeleted={reloadAll} />
+                  <PersonPanel person={selected} availableTags={stats?.tags ?? []} onfamily={addToFamily} onchanged={refreshAfterEdit} onselect={selectPerson} ondeleted={reloadAll} />
               {/if}
             </aside>
           {/if}

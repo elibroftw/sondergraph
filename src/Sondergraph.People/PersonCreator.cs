@@ -47,12 +47,14 @@ public sealed class PersonCreator
     /// <param name="emails">Email addresses.</param>
     /// <param name="accounts">Social accounts, already built.</param>
     /// <param name="familyProfile">Optional source profile when copying from the family tree.</param>
+    /// <param name="hasSignal">The person uses Signal without a known account address.</param>
     public Result<Person> Create(
         string? name,
         IReadOnlyList<string>? phones = null,
         IReadOnlyList<string>? emails = null,
         IReadOnlyList<PlatformAccount>? accounts = null,
-        string? familyProfile = null)
+        string? familyProfile = null,
+        bool hasSignal = false)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -83,6 +85,7 @@ public sealed class PersonCreator
             Phones = phoneList,
             Emails = emailList,
             Accounts = accountList,
+            SignalMarked = hasSignal,
 
             // The manual source, plus any platform a hand-added account belongs to. A person
             // typed in with only a phone number is a contact; one typed in with an Instagram

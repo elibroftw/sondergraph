@@ -3,10 +3,13 @@
   import { api } from '../api'
   import { cousinDescription, isCousin } from '../cousins'
   import Avatar from '../Avatar.svelte'
-  import { community, relations, genderCode, relationshipLabel, type FamilyContact, type Person } from './model'
+  import { community, relations, genderCode, relationshipLabel, relationTo, type FamilyContact, type Link, type Person } from './model'
+  import { selectedChildren } from './familyLinks'
+  import SharedChildren from './SharedChildren.svelte'
   import { personName } from '../names'
 
-  let {people, initial, focus, ondone, oncancel, privateAccess, contacts}: {
+  let {people, links, initial, focus, ondone, oncancel, privateAccess, contacts}: {
+    links: Link[]
     people:Person[]; initial?:FamilyContact; focus:string; privateAccess:boolean
     contacts?:Record<string,{id:string}> | null
     ondone:(id:string)=>void; oncancel:()=>void
@@ -82,7 +85,7 @@
     error=''
     try {
       const result=await community<{id:string}>('from-contact',{name,whatsApp:phone,relativeId,relation,
-        contactId:selected.id,gender:gender || null})
+        contactId:selected.id,gender:gender || null,sharedChildren:selectedChildren(event.currentTarget as HTMLFormElement)})
       ondone(result.id)
     } catch(e) {error=e instanceof Error?e.message:'Could not add this relative.'}
     finally {busy=false}
@@ -127,7 +130,8 @@
       {:else if isCousin(relation) && relative}
         <p>{cousinDescription(relation,name,relative.profile.name)}</p>
       {:else if relation && relative}
-        <p><strong>{name}</strong> · {relationshipLabel(relation,gender)} of <strong>{relative.profile.name}</strong></p>
+        <p><strong>{name}</strong> · {relationTo(relation,gender)} <strong>{relative.profile.name}</strong></p>
+        <SharedChildren {people} {links} from="" to={relativeId} kind={relation} newName={name}/>
       {/if}
       <small>Members see the name, relationship, selected gender and any WhatsApp number you choose. This creates a profile without granting access.</small>
       <button class="primary" disabled={!!duplicate || !name.trim() || !relative || !relation || busy}>Add to tree</button>

@@ -115,9 +115,8 @@ public sealed record PlatformAccount(
 /// since it is keyed on a phone number and is the channel many contacts prefer.
 /// </para>
 /// <para>
-/// Signal is recognised in every way it can appear on a person: as an account, as the
-/// preferred channel, or as a phone number recorded against a Signal account. Checking only
-/// one of them would give a different order depending on how the data arrived.
+/// A person can be marked as using Signal without a known username or number.
+/// A saved Signal account or a preference for Signal also counts for ordering.
 /// </para>
 /// </remarks>
 public static class Reachability
@@ -153,7 +152,7 @@ public static class Reachability
     {
         ArgumentNullException.ThrowIfNull(person);
 
-        return person.Accounts.Any(a => string.Equals(a.Platform, "signal", StringComparison.OrdinalIgnoreCase))
+        return person.HasSignal
             || string.Equals(person.PreferredChannel, "signal", StringComparison.OrdinalIgnoreCase);
     }
 }
@@ -317,8 +316,25 @@ public sealed record Person
     /// <summary>Stable profile ids of relatives explicitly saved from this workspace's community.</summary>
     public IReadOnlyList<string> FamilyProfiles { get; init; } = [];
 
-    /// <summary>How close this contact is.</summary>
-    public ContactTier Tier { get; init; } = ContactTier.Unknown;
+    private readonly IReadOnlyList<ContactTier> _tiers = [];
+
+    /// <summary>Distinct relationships in selection order. An empty list means unrated.</summary>
+    public IReadOnlyList<ContactTier> Tiers
+    {
+        get => _tiers;
+        init => _tiers = value.Where(t => t != ContactTier.Unknown).Distinct().ToArray();
+    }
+
+    /// <summary>The first relationship drives existing sorting, graph colours and invite weights.
+    /// Assigning a single tier retains the original replace-or-clear behaviour.</summary>
+    public ContactTier Tier
+    {
+        get => Tiers.Count == 0 ? ContactTier.Unknown : Tiers[0];
+        init => Tiers = [value];
+    }
+
+    /// <summary>Membership for search and counts, including the unrated filter.</summary>
+    public IEnumerable<ContactTier> RelationshipFilters => Tiers.DefaultIfEmpty(ContactTier.Unknown);
 
     /// <summary>
     /// What kind of entry this is: a person, a business, or a place.
@@ -358,6 +374,10 @@ public sealed record Person
     /// </para>
     /// </remarks>
     public bool NotAContact { get; init; }
+
+    /// <summary>Warn before contacting this person and omit them from invite suggestions.
+    /// The contact stays visible, including on existing guest lists.</summary>
+    public bool DoNotContact { get; init; }
 
     /// <summary>
     /// Whether this record is the user themselves.
@@ -532,6 +552,13 @@ public sealed record Person
     /// </remarks>
     public string? PreferredChannel { get; init; }
 
+    /// <summary>Manually confirmed Signal availability, independent of any address or preference.</summary>
+    public bool SignalMarked { get; init; }
+
+    /// <summary>Signal is available through a manual mark or a recorded account.</summary>
+    public bool HasSignal => SignalMarked ||
+        Accounts.Any(a => string.Equals(a.Platform, "signal", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Platform accounts belonging to this person.</summary>
     public IReadOnlyList<PlatformAccount> Accounts { get; init; } = [];
 
@@ -616,6 +643,7 @@ public sealed record Person
 
         // The preferred channel is searchable: "who prefers Signal?" is the reason to record
         // it rather than just knowing it.
+        if (HasSignal) yield return "signal";
         if (!string.IsNullOrWhiteSpace(PreferredChannel))
         {
             yield return PreferredChannel;

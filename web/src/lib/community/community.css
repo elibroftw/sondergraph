@@ -63,8 +63,8 @@
 .community .family-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 12px; }
 .community label { display: grid; gap: 6px; font-size: 13px; font-weight: 650; min-width: 0; color: var(--secondary); }
 .community input, .community select { width: 100%; min-width: 0; color: var(--text); }
-.community label.deceased { display:flex; align-items:center; gap:9px; cursor:pointer }
-.community .deceased input { width:18px; height:18px; accent-color:var(--accent) }
+.community label.family-check { display:flex; align-items:center; gap:9px; cursor:pointer }
+.community .family-check input { flex:none; width:18px; height:18px; accent-color:var(--accent) }
 .community article { padding: 20px 0; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
 .community .family-message, .community .invitation { background: var(--accent-soft); border-radius: 10px; padding: 14px; margin: 12px 0; }
 .community .invitation code { display: block; margin: 10px 0; word-break: break-all; }

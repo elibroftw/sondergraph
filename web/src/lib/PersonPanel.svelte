@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, ApiError, type PersonDetail } from './api'
   import Avatar from './Avatar.svelte'
-  import { platformHue, platformLabel } from './format'
+  import { platformHue, platformLabel, tierFilters } from './format'
   import PersonFields from './PersonFields.svelte'
   import MergeBox from './MergeBox.svelte'
   import SocialFrame from './SocialFrame.svelte'
@@ -15,6 +15,24 @@
   let nameDraft = $state('')
   let savingName = $state(false)
   let nameError = $state<string | null>(null)
+  let savingGender = $state(false)
+  let genderError = $state<string | null>(null)
+
+  async function saveGender(field: HTMLSelectElement) {
+    const previous = person.gender ?? ''
+    if (field.value === previous) return
+    savingGender = true
+    genderError = null
+    try {
+      await api.setGender(person.id, field.value || null)
+      await onchanged()
+    } catch (e) {
+      field.value = previous
+      genderError = e instanceof Error ? e.message : String(e)
+    } finally {
+      savingGender = false
+    }
+  }
 
   /**
    * Deletes the contact and leaves the panel.
@@ -89,15 +107,17 @@
   // what the server actually stored rather than an optimistic local guess.
   let {
     person,
+    availableTags,
     onfamily,
     ondeleted,
     onchanged = () => {},
     onselect = () => {},
   }: {
     person: PersonDetail
+    availableTags: string[]
     onfamily: (contact:PersonDetail) => void
     ondeleted: () => void
-    onchanged?: () => void
+    onchanged?: () => void | Promise<void>
     /**
      * Navigates to another contact. A friend listed here is a real person with their own
      * record, so clicking one should open it rather than force a search.
@@ -140,19 +160,35 @@
         </h2>
       {/if}
     </div>
+    {#if !editingName}
+      <label class="gender-field">
+        Gender
+        <select class="gender-input" value={person.gender ?? ''} disabled={savingGender}
+          title={person.gender || 'Not set'} onchange={e => saveGender(e.currentTarget)}>
+          <option value="">Not set</option>
+          <option value="M">M</option>
+          <option value="F">F</option>
+          {#if person.gender && person.gender !== 'M' && person.gender !== 'F'}
+            <option value={person.gender}>{person.gender}</option>
+          {/if}
+        </select>
+      </label>
+    {/if}
   </div>
+  {#if genderError}<p class="note-error" role="alert">{genderError}</p>{/if}
 
-  {#if person.kind === 'person'}
-    <button onclick={() => onfamily(person)}>Add to family</button>
-  {/if}
   <PersonFields
     personId={person.id}
-    tier={person.tier}
+    onfamily={person.kind === 'person' ? () => onfamily(person) : undefined}
+    doNotContact={person.doNotContact ?? false}
+    hasSignal={person.hasSignal ?? false}
+    signalAccount={person.accounts.some(a => a.platform.toLowerCase() === 'signal')}
+    tiers={tierFilters(person).filter(t => t !== 'unknown')}
+    {availableTags}
     tags={person.tags}
     locations={person.locations}
     preferred={person.preferred}
     howWeMet={person.howWeMet}
-    gender={person.gender}
     phones={person.phones}
     emails={person.emails}
     friendsWith={person.friendsWith ?? []}
@@ -167,6 +203,7 @@
     <div class="trace-social">
       <SocialFrame
         personId={person.id}
+        hasSignal={person.hasSignal ?? false}
         accounts={person.accounts}
         personName={person.name}
         onchanged={onchanged}

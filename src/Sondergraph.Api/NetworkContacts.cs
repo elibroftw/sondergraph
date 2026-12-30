@@ -21,6 +21,7 @@ public static partial class SondergraphEndpoints
         {
             person.Id, person.Name, person.IsPerson, person.IsMe,
             tier = PersonDocument.TierToWire(person.Tier),
+            tiers = person.Tiers.Select(PersonDocument.TierToWire),
             parents = person.Parents.Select(id => log.FindAbsorbing(id)?.SurvivorId ?? id).Distinct(),
             maternalCousins = Cousins(person.Id, person.MaternalCousins),
             paternalCousins = Cousins(person.Id, person.PaternalCousins),

@@ -1,15 +1,20 @@
 <script lang="ts">
   import { api, ApiError, type Channel, type LocationSummary } from './api'
-  import { readableName, TIERS } from './format'
+  import { readableName, TIERS, tierHue, tierLabel } from './format'
+  import TagInput from './TagInput.svelte'
 
   let {
     personId,
-    tier,
+    onfamily,
+    doNotContact,
+    hasSignal,
+    signalAccount,
+    tiers,
+    availableTags,
     tags,
     locations,
     preferred,
     howWeMet,
-    gender,
     phones,
     emails,
     friendsWith,
@@ -20,19 +25,23 @@
     onselect,
   }: {
     personId: string
-    tier: string
+    onfamily?: () => void
+    doNotContact: boolean
+    hasSignal: boolean
+    signalAccount: boolean
+    tiers: string[]
+    availableTags: string[]
     tags: string[]
     locations: LocationSummary[]
     preferred: string | null
     howWeMet: string | null
-    gender: string | null
     phones: string[]
     emails: string[]
     friendsWith: string[]
     listedBy: string[]
     knownThrough: { id: string; name: string } | null
     metThrough: { id: string; name: string; tier: string }[]
-    onchange: () => void
+    onchange: () => void | Promise<void>
     onselect: (id: string) => void
   } = $props()
 
@@ -179,7 +188,6 @@
   // Stored as { value, label } so the select can show "WhatsApp" while writing "whatsapp".
   let channels = $state<{ value: string; label: string }[]>([])
 
-  let tagInput = $state('')
   let placeInput = $state('')
   let kindInput = $state('other')
   let busy = $state(false)
@@ -203,7 +211,6 @@
   // Draft mirrors the saved value; blur and Enter commit it. Unchanged text is not
   // written, so clicking through contacts does not churn the files.
   let metDraft = $state('')
-  let genderDraft = $state('')
 
   let lastPerson = $state<string | null>(null)
   $effect(() => {
@@ -213,19 +220,7 @@
 
     lastPerson = personId
     metDraft = howWeMet ?? ''
-    genderDraft = gender ?? ''
   })
-
-  const saveGender = () =>
-    run(async () => {
-      const value = genderDraft.trim()
-
-      if (value === (gender ?? '')) {
-        return
-      }
-
-      await api.setGender(personId, value || null)
-    })
 
   const saveMet = () =>
     run(async () => {
@@ -244,25 +239,7 @@
     await api.setPreferred(personId, value || null)
   })
 
-  // Excludes "all", which is a filter rather than a relationship.
-  const choices = TIERS.filter((t) => t.value !== 'all')
-
-  /**
-   * Singular labels for the relationship dropdown.
-   *
-   * The filter row at the top of the app pluralises ("Best friends") because it selects a
-   * group. This control sets one person's tier, where the plural reads wrong.
-   */
-  const SINGULAR_TIER: Record<string, string> = {
-    best: 'Best friend',
-    close: 'Close friend',
-    friend: 'Friend',
-    'extended-family': 'Extended family',
-    acquaintance: 'Acquaintance',
-    business: 'Business',
-    family: 'Family',
-    unknown: 'Unrated',
-  }
+  const choices = TIERS.filter(t => t.value !== 'all' && t.value !== 'unknown')
 
   function describe(e: unknown): string {
     if (e instanceof ApiError) return e.hint ? `${e.message} — ${e.hint}` : e.message
@@ -270,28 +247,28 @@
   }
 
   async function run(action: () => Promise<void>) {
-    if (busy) return
+    if (busy) return false
     busy = true
     error = null
     try {
       await action()
-      onchange()
+      await onchange()
+      return true
     } catch (e) {
       error = describe(e)
+      return false
     } finally {
       busy = false
     }
   }
 
-  const setTier = (value: string) => run(async () => { await api.setTier(personId, value) })
+  function toggleTier(value: string) {
+    const next = tiers.includes(value) ? tiers.filter(t => t !== value) : [...tiers, value]
+    return run(() => api.setTiers(personId, next))
+  }
 
-  const addTag = () =>
-    run(async () => {
-      const value = tagInput.trim()
-      if (!value) return
-      await api.changeTags(personId, [value], [])
-      tagInput = ''
-    })
+  const addTag = (value: string, existing: boolean) =>
+    run(async () => { await api.changeTags(personId, [value], [], existing) })
 
   const removeTag = (tag: string) => run(async () => { await api.changeTags(personId, [], [tag]) })
 
@@ -310,6 +287,63 @@
 {#if error}
   <p class="note-error" role="alert">{error}</p>
 {/if}
+
+<div class="contact-preference" class:marked={doNotContact}>
+  {#if onfamily}<button onclick={onfamily}>Add to family</button>{/if}
+  <button class="signal" aria-pressed={hasSignal || signalAccount} disabled={busy || signalAccount}
+    title={signalAccount ? 'Signal account saved under Social' : 'Mark Signal availability without a username or phone number'}
+    onclick={() => run(() => api.setSignal(personId, !hasSignal))}>
+    <span aria-hidden="true">{hasSignal || signalAccount ? '✓' : '+'}</span> Has Signal
+  </button>
+  <button class="warning" aria-pressed={doNotContact} disabled={busy} title="Show a warning and exclude from party suggestions"
+    onclick={() => run(() => api.setDoNotContact(personId, !doNotContact))}>
+    <span aria-hidden="true">{doNotContact ? '✓' : '⊘'}</span> Do not contact
+  </button>
+  {#if doNotContact}
+    <span role="status">Excluded from party suggestions. Select again to clear.</span>
+  {/if}
+</div>
+
+<section>
+  <h3>Relationships</h3>
+  <div class="tier-picker" role="group" aria-label="Relationships">
+    {#each choices as { value } (value)}
+      {@const selected = tiers.includes(value)}
+      <button type="button" aria-pressed={selected} disabled={busy} style:--hue={tierHue(value)}
+        onclick={() => toggleTier(value)}>
+        <span aria-hidden="true">{selected ? '✓' : '+'}</span>{tierLabel(value)}
+      </button>
+    {/each}
+  </div>
+  <p class="tier-help">{tiers.length ? tierLabel(tiers[0]) + ' is primary.' : 'Unrated.'} Select all that apply.</p>
+</section>
+
+<section>
+  <h3>Tags</h3>
+
+  {#if tags.length > 0}
+    <ul class="tag-list" aria-label="Tags">
+      {#each tags as tag (tag)}
+        <li>
+          <span class="tag">{tag}</span>
+          <button
+            class="tag-remove"
+            title="Remove {tag}"
+            aria-label="Remove tag {tag}"
+            disabled={busy}
+            onclick={() => removeTag(tag)}
+          >×</button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="muted">No tags yet.</p>
+  {/if}
+
+  {#key personId}
+    <TagInput {tags} {availableTags} {busy} onadd={addTag} />
+  {/key}
+</section>
 
 <section>
   <h3>Notes</h3>
@@ -485,34 +519,6 @@
 </section>
 
 <section>
-  <h3>Gender</h3>
-
-  <!-- A two-option dropdown, as requested. "Not set" is a real choice rather than a gap:
-       most contacts have no gender recorded, and clearing one has to be possible.
-       A value already stored that is neither M nor F is kept and shown rather than
-       silently dropped - the inferred values in this workspace are all M or F, but a
-       record written by an older version or by hand should not be destroyed by opening
-       the panel. -->
-  <select
-    class="gender-input"
-    value={genderDraft}
-    aria-label="Gender"
-    disabled={busy}
-    onchange={(e) => {
-      genderDraft = (e.target as HTMLSelectElement).value
-      saveGender()
-    }}
-  >
-    <option value="">Not set</option>
-    <option value="M">M</option>
-    <option value="F">F</option>
-    {#if genderDraft && genderDraft !== 'M' && genderDraft !== 'F'}
-      <option value={genderDraft}>{genderDraft}</option>
-    {/if}
-  </select>
-</section>
-
-<section>
   <h3>Preferred method of comm.</h3>
 
   <div class="inline-add">
@@ -535,59 +541,6 @@
     </select>
   </div>
 
-</section>
-
-<section>
-  <h3>Relationship</h3>
-
-  <!-- A dropdown rather than a row of buttons. Seven tiers wrapped onto three lines in a narrow
-       panel, which made the set hard to scan and pushed the sections below it further down.
-       The label is the singular form: this is one person's relationship, not a filter over
-       many. -->
-  <select
-    class="gender-input"
-    value={tier}
-    aria-label="Relationship"
-    disabled={busy}
-    onchange={(e) => setTier((e.target as HTMLSelectElement).value)}
-  >
-    {#each choices as choice (choice.value)}
-      <option value={choice.value}>{SINGULAR_TIER[choice.value] ?? choice.label}</option>
-    {/each}
-  </select>
-</section>
-
-<section>
-  <h3>Tags</h3>
-
-  {#if tags.length > 0}
-    <ul class="tag-list" aria-label="Tags">
-      {#each tags as tag (tag)}
-        <li>
-          <span class="tag">{tag}</span>
-          <button
-            class="tag-remove"
-            title="Remove {tag}"
-            aria-label="Remove tag {tag}"
-            disabled={busy}
-            onclick={() => removeTag(tag)}
-          >×</button>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="muted">No tags yet.</p>
-  {/if}
-
-  <div class="inline-add">
-    <input
-      bind:value={tagInput}
-      placeholder="Add a tag…"
-      aria-label="Add a tag"
-      onkeydown={(e) => { if (e.key === 'Enter') addTag() }}
-    />
-    <button disabled={busy || !tagInput.trim()} onclick={addTag}>Add</button>
-  </div>
 </section>
 
 <section>
@@ -629,3 +582,20 @@
     <button disabled={busy || !placeInput.trim()} onclick={addLocation}>Add</button>
   </div>
 </section>
+
+<style>
+  .contact-preference { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; font-size: 12px; }
+  .contact-preference button { padding: 7px 10px; font-size: 13px; }
+  .signal[aria-pressed="true"] { color: var(--accent); border-color: currentColor; background: var(--accent-soft); }
+  .marked .warning { color: var(--danger); border-color: currentColor; background: var(--danger-soft); }
+  .marked [role="status"] { flex-basis: 100%; color: var(--danger); }
+  .tier-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tier-picker button { padding: 6px 9px; font-size: 13px; gap: 5px; }
+  .tier-picker span { width: 12px; font-weight: 800; }
+  .tier-picker [aria-pressed="true"] {
+    background: light-dark(hsl(var(--hue) 72% 95%), hsl(var(--hue) 67% 65% / .15));
+    color: light-dark(hsl(var(--hue) 65% 31%), hsl(var(--hue) 88% 79%));
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
+  }
+  .tier-help { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+</style>

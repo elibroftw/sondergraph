@@ -71,6 +71,69 @@ public sealed class PersonEditorTests : IDisposable
     }
 
     [Fact]
+    public void Relationships_and_warning_round_trip_without_changing_legacy_records()
+    {
+        const string id = "example-person";
+        Assert.True(_editor.SetTier(id, ContactTier.ExtendedFamily).IsOk);
+        var original = PersonDocument.Serialize(Load());
+        Assert.DoesNotContain("additionalTiers", original);
+        Assert.DoesNotContain("doNotContact", original);
+        Assert.Equal([ContactTier.ExtendedFamily], Load().Tiers);
+
+        Assert.True(_editor.SetTiers(id, [ContactTier.ExtendedFamily, ContactTier.Best, ContactTier.Best]).IsOk);
+        Assert.True(_editor.SetDoNotContact(id, true).IsOk);
+        Assert.True(_editor.AddTag(id, "Book Club", preserveSpelling: true).IsOk);
+        var saved = Load();
+        Assert.True(saved.DoNotContact);
+        Assert.False(saved.NotAContact);
+        Assert.Equal(["Book Club"], saved.Tags);
+        Assert.Equal([ContactTier.ExtendedFamily, ContactTier.Best], saved.Tiers);
+        Assert.Equal(ContactTier.ExtendedFamily, saved.Tier);
+        Assert.True(SearchQuery.Parse("tier:extended-family").Matches(saved));
+        Assert.True(SearchQuery.Parse("rel:best").Matches(saved));
+        Assert.False(SearchQuery.Parse("tier:unknown").Matches(saved));
+
+        Assert.True(_editor.RemoveTag(id, "Book Club").IsOk);
+        Assert.True(_editor.SetDoNotContact(id, false).IsOk);
+        Assert.True(_editor.SetTiers(id, []).IsOk);
+        var cleared = Load();
+        Assert.Empty(cleared.Tags);
+        Assert.Empty(cleared.Tiers);
+        Assert.False(cleared.DoNotContact);
+        Assert.True(SearchQuery.Parse("tier:unknown").Matches(cleared));
+    }
+
+    [Fact]
+    public void Signal_can_be_marked_and_cleared_without_an_account_or_preference()
+    {
+        var person = new PersonCreator(_store).Create("Signal Test", hasSignal: true).ValueOrThrow();
+        var saved = _store.Load(person.Id).ValueOrThrow();
+        Assert.True(saved.HasSignal);
+        Assert.Empty(saved.Accounts);
+        Assert.Empty(saved.Phones);
+        Assert.Null(saved.PreferredChannel);
+        Assert.Equal([PersonCreator.ManualSource], saved.Sources);
+        Assert.Equal(0, Reachability.Rank(saved));
+        Assert.True(SearchQuery.Parse("signal").Matches(saved));
+        Assert.True(SearchQuery.Parse("platform:signal").Matches(saved));
+        Assert.True(SearchQuery.Parse("has:signal").Matches(saved));
+        Assert.False(SearchQuery.Parse("has:account").Matches(saved));
+
+        Assert.True(_editor.SetSignal(person.Id, false).IsOk);
+        var cleared = _store.Load(person.Id).ValueOrThrow();
+        Assert.False(cleared.HasSignal);
+        Assert.DoesNotContain("hasSignal", PersonDocument.Serialize(cleared));
+        Assert.False(SearchQuery.Parse("platform:signal").Matches(cleared));
+        Assert.True(_editor.SetSignal(person.Id, true).IsOk);
+        Assert.True(_editor.AddAccount(person.Id, "signal", "sample.42").IsOk);
+        Assert.True(_editor.SetSignal(person.Id, false).IsOk);
+        var withAccount = _store.Load(person.Id).ValueOrThrow();
+        Assert.False(withAccount.SignalMarked);
+        Assert.True(withAccount.HasSignal);
+        Assert.Equal("sample.42", Assert.Single(withAccount.Accounts).Handle);
+    }
+
+    [Fact]
     public void Adds_and_normalises_a_tag()
     {
         Assert.True(_editor.AddTag("example-person", "Big Client").IsOk);

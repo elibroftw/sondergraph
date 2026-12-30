@@ -33,17 +33,19 @@ export type Session = {
   phone?: string; display?: string; password: boolean; myId: string
   people: Person[]; links: Link[]; queue: SignUp[]
   manager?: boolean
+  localOwner?: string | null
   roles?: Record<string, 'admin' | 'advisor' | 'member'> | null
   removable?: string[]
   contacts?: Record<string, {id:string; gender?:string|null}> | null
   subregions?: Record<string, string[]>
   history?: Record<string, string> | null
+  relationshipNames?: Record<string, string> | null
   milestones?: Milestone[] | null
   referrals: { id: string; issuer: string; expires: string }[]
 }
 export const relations: Record<string, string> = {
   parent: 'Parent', child: 'Child', sibling: 'Sibling', ...cousins, blood: 'Other blood relative',
-  partner: 'Spouse or partner', marriage: 'Relative by marriage', adoptive: 'Adoptive parent',
+  spouse: 'Married to', marriage: 'Relative by marriage', adoptive: 'Adoptive parent',
   'adopted-child': 'Adopted child', community: 'Community connection',
 }
 
@@ -61,8 +63,19 @@ export function relationshipLabel(kind: string, gender?: string | null) {
   if (code && kind === 'child') return code === 'F' ? 'Daughter' : 'Son'
   if (code && kind === 'adoptive') return code === 'F' ? 'Adoptive mother' : 'Adoptive father'
   if (code && kind === 'adopted-child') return code === 'F' ? 'Adopted daughter' : 'Adopted son'
+  if (kind === 'partner') return 'Unconfirmed connection'
   if (kind === 'cousin') return 'Cousin'
   return relations[kind]
+}
+
+export function communityAuthor(session: Session) {
+  if (!/^(community admin|me)$/i.test(session.author.trim())) return session.author
+  return session.preview && session.localOwner ? personName(session.localOwner) : ''
+}
+
+export function relationTo(kind: string, gender?: string | null) {
+  return kind === 'spouse' ? 'Married to' : kind === 'partner' ? 'Unconfirmed connection with'
+    : relationshipLabel(kind,gender) + ' of'
 }
 
 // Allow the owner to take the private tree to a new installation without transferring
@@ -73,6 +86,7 @@ export function seedConfig(session: Session) {
     publicOrigin: session.publicOrigin || 'https://family.example.com',
     defaultPage: session.defaultPage, memberFeatures: session.memberFeatures,
     subregions: session.subregions, history: session.history ?? {},
+    relationshipNames: session.relationshipNames ?? {},
     people: session.people,
     milestones: session.milestones?.map(({id:_,...item})=>item) ?? [],
     links: session.links.map(({ from, to, kind }) => ({ from, to, kind })),
@@ -118,7 +132,7 @@ export function ancestorsOf(id: string, links: Link[]) {
   return ids
 }
 
-// Join row segments at their ends. A sibling pair takes priority over a partner
+// Join row segments at their ends. A sibling pair takes priority over a spouse
 // or co-parent pair. Never interleave another family with a joined segment.
 function orderRow(row:Person[], pairs:[string,string,boolean][]) {
   const blocks = new Map(row.map(person => [person.id, [person]]))
@@ -164,9 +178,10 @@ export function layout(people: Person[], links: Link[]) {
   }
   placePeers(rank, valid)
   const pairs:[string,string,boolean][] = []
-  for (const kind of ['sibling','partner']) {
-    for (const edge of valid) if (edge.kind === kind) pairs.push([edge.from,edge.to,kind==='sibling'])
-  }
+  for (const edge of valid) if (edge.kind === 'sibling') pairs.push([edge.from,edge.to,true])
+  // Adjacent pairs group a whole sibling set without drawing a line per pair.
+  for (const ids of children.values()) for (let i=1; i<ids.length; i++) pairs.push([ids[i-1],ids[i],true])
+  for (const edge of valid) if (edge.kind === 'spouse') pairs.push([edge.from,edge.to,false])
   for (const ids of parents.values()) for (let i=1; i<ids.length; i++) pairs.push([ids[i-1],ids[i],false])
   for (const edge of valid) {
     if (edge.parent) continue

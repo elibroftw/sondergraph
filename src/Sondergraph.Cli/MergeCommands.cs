@@ -268,7 +268,7 @@ internal static class MergeCommands
     {
         Console.WriteLine($"  {label}:");
 
-        var tier = person.Tier == ContactTier.Unknown ? "-" : PersonDocument.DescribeTier(person.Tier);
+        var tier = person.Tier == ContactTier.Unknown ? "-" : string.Join(", ", person.Tiers.Select(PersonDocument.DescribeTier));
         Console.WriteLine($"    name:      {person.Name}  (id {person.Id})");
         Console.WriteLine($"    tier:      {tier}");
 

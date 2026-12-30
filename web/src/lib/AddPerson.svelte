@@ -26,6 +26,7 @@
 
   let name = $state('')
   let phone = $state('')
+  let hasSignal = $state(false)
   let email = $state('')
   let platform = $state<string>('instagram')
   let handle = $state('')
@@ -71,6 +72,7 @@
     try {
       const person = await api.createPerson({
         name: name.trim(),
+        hasSignal: platform === 'signal' ? !handle.trim() : hasSignal,
         phones: phone.trim() ? [phone.trim()] : [],
         emails: email.trim() ? [email.trim()] : [],
         accounts,
@@ -116,6 +118,14 @@
       </label>
     </div>
 
+    <label class="signal-choice">
+      <input type="checkbox" aria-label="Has Signal" aria-describedby="signal-hint"
+        checked={hasSignal || platform === 'signal'} disabled={platform === 'signal'}
+        onchange={e => hasSignal = e.currentTarget.checked} />
+      Has Signal
+      <small id="signal-hint">No username needed</small>
+    </label>
+
     <fieldset class="social-fieldset">
       <legend>Social account</legend>
 
@@ -138,8 +148,8 @@
         {/if}
 
         <label class="field">
-          <span>Handle</span>
-          <input bind:value={handle} placeholder="ada" />
+          <span>{platform === 'signal' ? 'Handle (optional)' : 'Handle'}</span>
+          <input bind:value={handle} placeholder={platform === 'signal' ? 'Username or number' : 'ada'} />
         </label>
       </div>
     </fieldset>
@@ -199,7 +209,12 @@
 
   /* The global stylesheet only sets a font on controls, so without this the fields render as
      browser-default white boxes on the dark surface. */
-  .add-person input,
+  .signal-choice {
+    display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; cursor: pointer;
+  }
+  .signal-choice input { accent-color: var(--accent); }
+  .signal-choice small { color: var(--muted); font-weight: 500; }
+  .add-person input:not([type="checkbox"]),
   .add-person select {
     width: 100%;
     padding: 8px 10px;

@@ -17,7 +17,10 @@
   import type { FamilyContact } from './model'
   import { familyHome } from '../server'
   import ProfileFields from './ProfileFields.svelte'
-  import { community, relations, relationshipLabel, seedConfig, type Person, type Session, type Profile, type Link } from './model'
+  import { community, communityAuthor, relations, relationshipLabel, relationTo, seedConfig, type Person, type Session, type Profile, type Link } from './model'
+  import { inferredSiblings, selectedChildren } from './familyLinks'
+  import SharedChildren from './SharedChildren.svelte'
+  import RelationshipNames from './RelationshipNames.svelte'
   import Wiki from './Wiki.svelte'
   import './community.css'
 
@@ -141,8 +144,8 @@
       notice = editing ? 'Profile saved.' : 'Person added. Choose a connection below.'
     })
   }
-  function link(edge: Pick<Link, 'from'|'to'|'kind'>, remove = false) {
-    void update('connection', { link: edge, remove }, remove ? 'Connection removed.' : 'Connection added.')
+  function link(edge: Pick<Link, 'from'|'to'|'kind'>, remove = false, sharedChildren?: string[]) {
+    void update('connection', { link: edge, remove, sharedChildren }, remove ? 'Connection removed.' : 'Connection added.')
   }
   function savePassword(event: SubmitEvent) {
     event.preventDefault()
@@ -285,19 +288,28 @@
               {#if isCousin(entry.relation)}
                 <p>{cousinDescription(entry.relation,entry.profile.name,relativeName)}</p>
               {:else}
-                <p>{relationshipLabel(entry.relation,entry.profile.gender)} of <strong>{relativeName}</strong></p>
+                <p>{relationTo(entry.relation,entry.profile.gender)} <strong>{relativeName}</strong></p>
               {/if}
               <p>Referred by {nameOf(entry.referrer)}</p>
               {#if entry.claimId}<p>Requests ownership of <strong>{nameOf(entry.claimId)}</strong>. Approval replaces that profile’s details.</p>{/if}
               <p>{entry.profile.whatsApp ?? ''} {entry.profile.messenger ?? ''}</p>
-              <button class="primary" disabled={busy} onclick={() => update('review', { id:entry.id, approve:true }, 'Membership approved.')}>Approve</button>
-              <button disabled={busy} onclick={() => update('review', { id:entry.id, approve:false }, 'Request declined.')}>Decline</button>
+              <form onsubmit={e => {
+                e.preventDefault()
+                void update('review', { id:entry.id, approve:true, sharedChildren:selectedChildren(e.currentTarget) }, 'Membership approved.')
+              }}>
+                <SharedChildren {people} links={s.links} from={entry.claimId ?? ''} to={entry.relativeId ?? ''}
+                  newName={entry.claimId ? relativeName : entry.profile.name} kind={entry.relation === 'partner' ? 'spouse' : entry.relation}/>
+                <div class="manage-actions">
+                  <button class="primary" disabled={busy}>{entry.relation === 'partner' ? 'Confirm marriage and approve' : 'Approve'}</button>
+                  <button type="button" disabled={busy} onclick={() => update('review', { id:entry.id, approve:false }, 'Request declined.')}>Decline</button>
+                </div>
+              </form>
             </article>
           {:else}<p>No requests awaiting approval.</p>{/each}
           <button onclick={reload}>Refresh requests</button>
         </section>
       {:else if page === 'Contacts' && s.manager}
-        <FromContacts {people} {focus} initial={candidate} privateAccess={s.admin} contacts={s.contacts} oncancel={() => go('Manage')}
+        <FromContacts {people} {focus} links={s.links} initial={candidate} privateAccess={s.admin} contacts={s.contacts} oncancel={() => go('Manage')}
           ondone={async id => {
             await reload()
             focus = from = id
@@ -322,24 +334,25 @@
           <div class="manage-columns">
             <div class="family-card">
               <h3><Icon name="link" />New connection</h3>
-              <form onsubmit={e => { e.preventDefault(); link({ from, to, kind }) }}>
+              <form onsubmit={e => { e.preventDefault(); link({ from, to, kind }, false, selectedChildren(e.currentTarget)) }}>
                 <label>Person<select bind:value={from} required>
                   {#each people as p}<option value={p.id}>{p.profile.name}</option>{/each}
                 </select></label>
-                <label>Is the
+                <label>Relationship
                   <select bind:value={kind}>
                     {#each Object.keys(relations).filter(key => !['child','adopted-child'].includes(key)) as key}
                       <option value={key}>{relationshipLabel(key,genderOf(from))}</option>
                     {/each}
                   </select>
                 </label>
-                <label>Of<select required bind:value={to}>
+                <label>{kind === 'spouse' ? 'Other person' : 'Of'}<select required bind:value={to}>
                   <option value="">Choose another person</option>
                   {#each people as p}<option disabled={p.id === from} value={p.id}>{p.profile.name}</option>{/each}
                 </select></label>
                 {#if isCousin(kind)}
                   <small>{to && from !== to ? cousinDescription(kind,nameOf(from),nameOf(to)) : 'Choose whose side of the family to record under “Of”.'}</small>
                 {/if}
+                <SharedChildren {people} links={s.links} {from} {to} {kind}/>
                 <button class="primary" disabled={busy || !to || from === to}>Add connection</button>
               </form>
             </div>
@@ -350,12 +363,21 @@
                   <Avatar name={nameOf(edge.from)} />
                   <span>{nameOf(edge.from)}<small>{isCousin(edge.kind)
                     ? cousinDescription(edge.kind,nameOf(edge.from),nameOf(edge.to))
-                    : relationshipLabel(edge.kind,genderOf(edge.from)) + ' of ' + nameOf(edge.to)}</small></span>
+                    : relationTo(edge.kind,genderOf(edge.from)) + ' ' + nameOf(edge.to)}</small></span>
+                  {#if edge.kind === 'partner'}
+                    <button class="add-milestone" onclick={() => { to = edge.from === from ? edge.to : edge.from; kind = 'spouse' }}>Review marriage</button>
+                  {/if}
                   <button class="add-milestone" aria-label={'Add milestone for '+nameOf(edge.from)+' and '+nameOf(edge.to)} title="Add milestone"
                     onclick={()=>milestoneEditor?.open(edge.from,edge.to)}><Icon name="calendar" size={16}/></button>
                   <button disabled={busy} onclick={() => { if (confirm('Remove this connection?')) link(edge, true) }}>Unlink</button>
                 </div>
               {:else}<p>No connections yet.</p>{/each}
+              {#each inferredSiblings(s.links,from) as sibling}
+                <div class="family-row">
+                  <Avatar name={nameOf(sibling)} />
+                  <span>{nameOf(sibling)}<small>{relationshipLabel('sibling',genderOf(sibling))} · Shared parent</small></span>
+                </div>
+              {/each}
             </div>
           </div>
         </section>
@@ -389,7 +411,7 @@
           <form onsubmit={save}>
             <ProfileFields bind:profile={draft} subregions={s.subregions} />
             {#if s.manager && (!editing || !s.roles?.[editing])}
-              <label class="deceased"><input type="checkbox" bind:checked={draft.deceased} />Deceased</label>
+              <label class="family-check"><input type="checkbox" bind:checked={draft.deceased} />Deceased</label>
               <small>Descendants can leave encrypted notes on a deceased person’s profile.</small>
             {/if}
             <button class="primary" disabled={busy}>Save profile</button>
@@ -410,13 +432,14 @@
             {/if}
           {/if}
           {#if s.features?.tree}
+            {#if s.admin}<RelationshipNames session={s} {reload} />{/if}
             <h3>Encrypted family notes</h3>
             <button onclick={()=>notes?.open()}><Icon name="lock" size={15}/>Manage notes key</button>
           {/if}
           <Appearance inline />
           {#if s.preview}
             <h3>Start a family site</h3>
-            <p>This tree lives in your private workspace. Download it to seed a new family server. The file includes profiles, shared contact details, connections, milestones and their links. Keep it private.</p>
+            <p>This tree lives in your private workspace. Download it to seed a new family server. The file includes profiles, shared contact details, connections, relationship names, milestones and their links. Keep it private.</p>
             <a download="community.local.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(seedConfig(s))}>Download family configuration</a>
           {:else if s.features?.accountSecurity}
             <h3>{s.password ? 'Change password' : 'Add a password'}</h3>
@@ -440,6 +463,7 @@
     {/if}
   </main>
   {#if session}
-    <footer>Started by {session.author} using <a href="https://github.com/elibroftw/sondergraph" rel="noreferrer" target="_blank">Sondergraph</a></footer>
+    {@const author = communityAuthor(session)}
+    <footer>{author ? 'Started by ' + author + ' using' : 'Built with'} <a href="https://github.com/elibroftw/sondergraph" rel="noreferrer" target="_blank">Sondergraph</a></footer>
   {/if}
 </div>

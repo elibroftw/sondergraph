@@ -3,11 +3,15 @@
 import type { PersonDetail } from './api'
 import type { NoteKey, Note } from './community/noteCrypto'
 import { cleanMilestone } from './community/milestones'
-import { TIERS } from './format'
+import { addOfflineConnection, connection } from './community/familyLinks'
+import { validRelationshipNames } from './community/relationshipNames'
+import { TIERS, tierFilters, tierLabel } from './format'
 import { isCousin } from './cousins'
 import { ancestorsOf, genderCode, type Link, type Session } from './community/model'
 
 type Contact = PersonDetail & { parents: string[]; maternalCousins?:string[]; paternalCousins?:string[]; body: string; removedPhones?:string[] }
+const hasSignal = (p: Contact) => !!p.hasSignal || p.accounts.some(a => a.platform.toLowerCase() === 'signal')
+const contactView = (p: Contact) => ({ ...p, hasSignal: hasSignal(p) })
 const digits = (phone:string) => phone.replace(/\D/g,'')
 async function phoneKey(phone:string) {
   const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(digits(phone)))
@@ -91,10 +95,14 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     if (!data.remove) db.sites.unshift(data.address)
     return save(db.sites)
   }
-  if (route==='stats') return response({people:people.length,withPhone:people.filter(p=>p.phones.length).length,
-    multiSource:people.filter(p=>p.sources.length>1).length,
-    platforms:counts(people.flatMap(p=>p.accounts.map(a=>a.platform))),
-    sources:counts(people.flatMap(p=>p.sources)),tiers:counts(people.map(p=>p.tier))})
+  if (route==='stats') {
+    const tags=counts(people.flatMap(p=>p.tags).map(t=>t.trim()).filter(t=>t&&t.toLowerCase()!=='mycontacts'))
+    return response({people:people.length,withPhone:people.filter(p=>p.phones.length).length,
+      multiSource:people.filter(p=>p.sources.length>1).length,
+      platforms:counts(people.flatMap(p=>p.accounts.map(a=>a.platform))),
+      tags:Object.keys(tags).sort((a,b)=>tags[b]-tags[a] || a.localeCompare(b)),
+      sources:counts(people.flatMap(p=>p.sources)),tiers:counts(people.flatMap(tierFilters))})
+  }
   if (route==='places') {
     const places=people.flatMap(p=>p.locations.map(l=>l.place))
     return response({places:unique(places).map(value=>({value,count:places.filter(v=>v===value).length}))})
@@ -115,7 +123,8 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
       }
       return contacts
     }
-    if (key==='session') return response({...family,manager:true,contacts:matches(),roles:{[family.myId]:'admin'},
+    if (key==='session') return response({...family,manager:true,localOwner:people.find(p=>p.isMe)?.name,
+      contacts:matches(),roles:{[family.myId]:'admin'},
       removable:family.people.filter(p=>p.id!==family.myId).map(p=>p.id)})
     if (key==='notes') {
       const owner = family.myId
@@ -165,9 +174,18 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
       else {
         if (![item.firstId,item.secondId].every(pid=>family.people.some(p=>p.id===pid))) return reject('Choose people in this tree.')
         const clean = cleanMilestone(item)
+        if (index<0 && data.connectMarriage && clean.title==='Marriage') {
+          const error=addOfflineConnection(family,connection(clean.firstId,clean.secondId,'spouse'),data.sharedChildren)
+          if (error) return reject(error)
+        }
         if (index<0) items.push({...clean,id:id()})
         else items[index]=clean
       }
+      return save()
+    }
+    if (key==='relationship-names') {
+      if (!validRelationshipNames(data)) return reject('Choose up to 100 relationships and use 1–48 characters per name.')
+      family.relationshipNames=data
       return save()
     }
     if (key==='history') {
@@ -192,11 +210,9 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
           return reject('Choose a contact who is not already in the tree.')
         ;(db.privateContacts ??= {})[person.id]=data.contactId
       }
-      const child = data.relation==='child' || data.relation==='adopted-child'
-      const kind = child ? (data.relation==='child' ? 'parent' : 'adoptive') : data.relation
       family.people.push(person)
-      family.links.push({from:child?data.relativeId:person.id,to:child?person.id:data.relativeId,
-        kind,parent:['parent','adoptive'].includes(kind),blood:isCousin(kind)||['parent','blood','sibling'].includes(kind)})
+      const error=addOfflineConnection(family,connection(person.id,data.relativeId,data.relation),data.sharedChildren)
+      if (error) return reject(error)
       return save({id:person.id})
     }
     if (key==='profile') {
@@ -214,10 +230,8 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
       const matches=(l:Link)=>l.kind===kind && ((l.from===from&&l.to===to)||(!parent&&!isCousin(kind)&&l.from===to&&l.to===from))
       if (data.remove) family.links=family.links.filter(l=>!matches(l))
       else {
-        if (from===to || family.links.some(matches) || (parent && ancestorsOf(from,family.links).has(to))) return reject('Invalid or duplicate connection.')
-        if (isCousin(kind) && family.links.some(l=>isCousin(l.kind)&&l.from===from&&l.to===to))
-          return reject('Unlink the existing cousin relationship before changing sides.')
-        family.links.push({from,to,kind,parent,blood:isCousin(kind)||['parent','blood','sibling'].includes(kind)})
+        const error=addOfflineConnection(family,connection(from,to,kind),data.sharedChildren)
+        if (error) return reject(error)
       }
       return save()
     }
@@ -264,18 +278,28 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
   if (route==='people' && !key) {
     if (write) {
       const person=create(data.name,data.phones,data.emails,data.accounts)
+      if (data.hasSignal === true) person.hasSignal=true
       people.push(person)
-      return save({person})
+      return save({person:contactView(person)})
     }
-    const term=q.get('q')?.toLowerCase()??''
-    const items=people.filter(p=>JSON.stringify(p).toLowerCase().includes(term) &&
+    const tiers:string[]=[]
+    const query=(q.get('q')??'').toLowerCase()
+    const signalQuery=/(?:^|\s)(?:has|platform|source|src|sm):"?signal"?(?=\s|$)/g
+    const signalOnly=query.search(signalQuery)>=0
+    const term=query.replace(signalQuery,'').replace(/(?:^|\s)(?:tier|rel|relationship):"?([a-z-]+)"?(?=\s|$)/g,
+      (_,tier)=>{tiers.push(tier);return ' '}).trim()
+    const filter=q.get('tier')
+    const selected=filter?[filter]:tiers
+    const platform=q.get('platform')
+    const items=people.filter(p=>(!term||JSON.stringify({...p,hasSignal:p.hasSignal||undefined}).toLowerCase().includes(term)) &&
+      (!signalOnly||hasSignal(p)) &&
       (!q.has('reachable')||p.phones.length>0) &&
-      (!q.has('tier')||p.tier===q.get('tier')) && (!q.has('place')||p.locations.some(l=>l.place===q.get('place'))) &&
-      (!q.has('platform')||p.accounts.some(a=>a.platform===q.get('platform'))) && (!q.has('fixes')||!p.gender))
+      (!selected.length||tierFilters(p).some(t=>selected.includes(t))) && (!q.has('place')||p.locations.some(l=>l.place===q.get('place'))) &&
+      (!platform||(platform==='signal'?hasSignal(p):p.accounts.some(a=>a.platform===platform))) && (!q.has('fixes')||!p.gender))
       .sort((a,b)=>a.name.localeCompare(b.name))
     if (q.has('network')) return response(items.map(p=>({...p,isPerson:p.kind==='person',
       locations:p.locations.map(l=>({...l,coordinates:db.pins.find(pin=>pin.place===l.place)??null}))})))
-    return response({people:items,total:items.length,returned:items.length})
+    return response({people:items.map(contactView),total:items.length,returned:items.length})
   }
   if (route==='people') {
     const p=find(key)
@@ -283,7 +307,7 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     if (!write) {
       if (field==='note') return response({personId:key,body:p.body})
       if (field==='links') return response({total:0,candidates:[]})
-      return response(p)
+      return response(contactView(p))
     }
     if (!field && method==='DELETE') {
       db.people=people.filter(other=>other!==p)
@@ -298,6 +322,20 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     } else if (field==='note') {
       p.body=extra==='log' ? p.body+'\n'+data.body : data.body??''
       p.noteCount=p.body?1:0
+    } else if (field==='tier') {
+      const values:string[]=data.tiers??[data.tier]
+      if (!Array.isArray(values)||values.some(t=>!TIERS.some(choice=>choice.value===t && t!=='all')
+        || (t==='unknown'&&values.length>1))) return reject('Choose valid relationships or clear the selection.')
+      p.tiers=unique(values.filter(t=>t!=='unknown'))
+      p.tier=p.tiers[0]??'unknown'
+      p.tierLabel=tierLabel(p.tier)
+    } else if (field==='signal') {
+      if (typeof data.hasSignal!=='boolean') return reject('Specify whether the contact has Signal.')
+      if (data.hasSignal) p.hasSignal=true
+      else delete p.hasSignal
+    } else if (field==='do-not-contact') {
+      if (typeof data.doNotContact!=='boolean') return reject('Choose a contact preference.')
+      p.doNotContact=data.doNotContact
     } else if (field==='tags') p.tags=unique([...p.tags,...data.add??[]]).filter(t=>!data.remove?.includes(t))
     else if (field==='locations') {
       p.locations=p.locations.filter(l=>l.place!==data.place||l.kind!==data.kind)
@@ -323,7 +361,7 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     else {
       if (data.isMe) people.forEach(other=>other.isMe=false)
       Object.assign(p,data)
-      p.tierLabel=TIERS.find(t=>t.value===p.tier)?.label??p.tier
+      p.tierLabel=tierLabel(p.tier)
       p.howWeMetLabel=p.howWeMet??''
       p.kindLabel=p.kind
     }
@@ -370,7 +408,7 @@ async function operation(path:string, init?:RequestInit):Promise<Response> {
     const list=lists.find(l=>l.slug===key)
     if (!list) return reject('Party unavailable.')
     if (field==='suggestions') {
-      const suggestions=people.filter(p=>!list.members.includes(p.id)&&!p.isMe).map(p=>({...p,weight:1,distanceKm:null}))
+      const suggestions=people.filter(p=>!list.members.includes(p.id)&&!p.isMe&&!p.doNotContact).map(p=>({...p,weight:1,distanceKm:null}))
       return response({notes:[],suggestions,count:suggestions.length})
     }
     return response({...list,groups:[{label:'Guests',unrecorded:false,count:list.count,people:people.filter(p=>list.members.includes(p.id))}]})

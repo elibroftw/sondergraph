@@ -263,8 +263,10 @@ public sealed class MergeService
                 .Order(StringComparer.OrdinalIgnoreCase)
                 .ToList(),
 
-            // Tier: the survivor's, unless it is unknown and the absorbed one is set.
-            Tier = survivor.Tier != ContactTier.Unknown ? survivor.Tier : absorbed.Tier,
+            // Keep the survivor's primary relationship and include both selections.
+            Tiers = [.. survivor.Tiers, .. absorbed.Tiers],
+            DoNotContact = survivor.DoNotContact || absorbed.DoNotContact,
+            SignalMarked = survivor.SignalMarked || absorbed.SignalMarked,
 
             Locations = UnionLocations(survivor.Locations, absorbed.Locations),
             Parents = Union(survivor.Parents, absorbed.Parents)

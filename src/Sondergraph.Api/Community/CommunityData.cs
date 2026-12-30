@@ -53,7 +53,7 @@ internal sealed record Connection(string From, string To, string Kind)
     internal bool Cousin => Kind is "maternal-cousin" or "paternal-cousin";
     internal bool Blood => Cousin || Kind is "parent" or "sibling" or "blood";
     internal bool Directional => Parent || Cousin;
-    internal bool Valid => Parent || Blood || Kind is "partner" or "marriage" or "community";
+    internal bool Valid => Parent || Blood || Kind is "spouse" or "marriage" or "community";
 
     internal bool Matches(Connection other) => Kind == other.Kind &&
         ((From == other.From && To == other.To) || (!Directional && From == other.To && To == other.From));
@@ -74,6 +74,7 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
     public MemberFeatures MemberFeatures { get; init; } = MemberFeatures.All;
     public Dictionary<string, string[]> Subregions { get; init; } = [];
     public Dictionary<string, string> History { get; init; } = [];
+    public Dictionary<string, string> RelationshipNames { get; init; } = [];
     public List<Milestone> Milestones { get; init; } = [];
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -95,8 +96,20 @@ internal sealed record CommunityConfig(string Name, string Author, string Founde
             || config.History is null || config.History.Any(entry => string.IsNullOrWhiteSpace(entry.Key)
                 || entry.Key.Length > 100 || string.IsNullOrWhiteSpace(entry.Value) || entry.Value.Length > 6000))
             throw new InvalidDataException("Use city names with subregion lists and wiki content up to 6000 characters.");
+        if (!ValidRelationshipNames(config.RelationshipNames))
+            throw new InvalidDataException("Check the relationship paths and names in relationshipNames.");
         return config;
     }
+
+    internal static bool ValidRelationshipNames(Dictionary<string, string>? names) =>
+        names is { Count: <= 100 } && names.All(entry =>
+            entry.Key.Length <= 120 && entry.Key.Split('.').All(part => part is
+                "parent" or "mother" or "father" or "child" or "daughter" or "son" or
+                "sibling" or "sister" or "brother" or "spouse" or "wife" or "husband" or
+                "adoptive" or "adoptive-mother" or "adoptive-father" or
+                "adopted-child" or "adopted-daughter" or "adopted-son" or
+                "cousin" or "maternal-cousin" or "paternal-cousin" or "marriage" or "community" or "blood")
+            && !string.IsNullOrWhiteSpace(entry.Value) && entry.Value.Length <= 48 && !entry.Value.Any(char.IsControl));
 
     internal static CommunityConfig Default { get; } = new("Family community", "Community admin", "founder",
         [new("founder", new("Community admin"))], []);
@@ -114,6 +127,8 @@ internal sealed class CommunityData
     public List<Relative> People { get; set; } = [];
     public Dictionary<string, string> PrivateContacts { get; set; } = [];
     public Dictionary<string, string> History { get; set; } = [];
+    // Unedited trees inherit the site configuration. An empty override restores English.
+    public Dictionary<string, string>? RelationshipNames { get; set; }
     public List<Milestone> Milestones { get; set; } = [];
     public List<Connection> Links { get; set; } = [];
     public List<Account> Accounts { get; set; } = [];
@@ -140,26 +155,73 @@ internal sealed class CommunityData
     internal Relative Find(string id) => People.Find(p => p.Id == id)
         ?? throw new CommunityError("Choose a person in this community.");
 
-    internal void AddLink(Connection edge)
+    // Recompute eligibility under the write lock. The client can opt out of
+    // suggestions, but cannot nominate unrelated children.
+    internal void Connect(Connection edge, string[]? sharedChildren)
+    {
+        AddLink(edge);
+        if (edge.Kind is not ("spouse" or "parent")) return;
+        var other = OnlySpouse(edge.From);
+        if (other == null || OnlySpouse(other) != edge.From) return;
+        var children = Links.Where(l => l.Kind == "parent" && (edge.Kind == "parent"
+            ? l == edge : l.From == edge.From || l.From == other)).ToArray();
+        foreach (var child in children)
+        {
+            // An empty ID represents the new child on an import or approval form.
+            if (sharedChildren != null && !sharedChildren.Contains(child.To)
+                && !(edge.Kind == "parent" && sharedChildren.Contains(""))) continue;
+            if (Links.Any(l => l.Parent && l.To == child.To && l != child)) continue;
+            var parent = child.From == edge.From ? other : edge.From;
+            if (IsAncestor(child.To, parent) || AreSiblings(parent, child.To)) continue;
+            AddLink(new(parent, child.To, "parent"));
+        }
+    }
+
+    private string? OnlySpouse(string id)
+    {
+        var spouses = Links.Where(l => l.Kind == "spouse" && (l.From == id || l.To == id))
+            .Select(l => l.From == id ? l.To : l.From).ToArray();
+        return spouses.Length == 1 ? spouses[0] : null;
+    }
+
+    private bool IsAncestor(string ancestor, string person)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        pending.Push(person);
+        while (pending.TryPop(out var id))
+        {
+            if (id == ancestor) return true;
+            if (seen.Add(id))
+                foreach (var parent in Links.Where(e => e.Parent && e.To == id)) pending.Push(parent.From);
+        }
+        return false;
+    }
+
+    private bool AreSiblings(string a, string b)
+    {
+        var parents = Links.Where(l => l.Kind == "parent" && l.To == a).Select(l => l.From).ToHashSet();
+        var sibling = new Connection(a, b, "sibling");
+        return Links.Any(l => sibling.Matches(l) || (l.Kind == "parent" && l.To == b && parents.Contains(l.From)));
+    }
+
+    internal void AddLink(Connection edge, bool seed = false)
     {
         Find(edge.From);
         Find(edge.To);
-        if (edge.From == edge.To || !edge.Valid)
+        if (edge.From == edge.To || (!edge.Valid && !(seed && edge.Kind == "partner")))
             throw new CommunityError("Choose two different people and a relationship.");
         if (Links.Any(e => edge.Matches(e) || (e.From == edge.From && e.To == edge.To &&
             ((edge.Parent && e.Parent) || (edge.Cousin && e.Cousin)))))
             throw new CommunityError("This relationship is already recorded.");
-        if (edge.Parent)
+        if (edge.Parent && IsAncestor(edge.To, edge.From))
+            throw new CommunityError("This would make a person their own ancestor.");
+        if (edge.Kind == "spouse")
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var pending = new Stack<string>();
-            pending.Push(edge.From);
-            while (pending.TryPop(out var id))
-            {
-                if (id == edge.To) throw new CommunityError("This would make a person their own ancestor.");
-                if (seen.Add(id))
-                    foreach (var parent in Links.Where(e => e.Parent && e.To == id)) pending.Push(parent.From);
-            }
+            if (IsAncestor(edge.To, edge.From) || IsAncestor(edge.From, edge.To) || AreSiblings(edge.From, edge.To))
+                throw new CommunityError("Check the family links. Spouses cannot be siblings or direct ancestors.");
+            // Replace an ambiguous legacy connection only after an explicit marriage.
+            Links.RemoveAll((edge with { Kind = "partner" }).Matches);
         }
         Links.Add(edge);
     }
@@ -170,7 +232,7 @@ internal sealed class CommunityData
         Creations[person.Id] = new(creator, DateTimeOffset.UtcNow);
     }
 
-    internal void Approve(Application entry, string reviewer)
+    internal void Approve(Application entry, string reviewer, string[]? sharedChildren)
     {
         if (AccountFor(entry.Login) != null) throw new CommunityError("This account already has a profile.");
         if (entry.Profile.Deceased || (entry.ClaimId != null && Find(entry.ClaimId).Profile.Deceased))
@@ -185,8 +247,8 @@ internal sealed class CommunityData
         else AddPerson(new(id, entry.Profile), reviewer);
         var other = entry.RelativeId ?? NewId();
         if (entry.RelativeId == null) AddPerson(new(other, new Profile(entry.NewRelative!)), reviewer);
-        var edge = Relationship(id, other, entry.Relation);
-        if (!Links.Any(edge.Matches)) AddLink(edge);
+        var edge = Relationship(id, other, entry.Relation == "partner" ? "spouse" : entry.Relation);
+        if (!Links.Any(edge.Matches)) Connect(edge, sharedChildren);
         Accounts.Add(new(id, entry.Login));
     }
 
@@ -306,7 +368,7 @@ internal sealed class CommunitySession(WorkspaceProvider provider, CommunitySite
             History = new(config.History),
             Accounts = [new(config.FounderId, owner)],
         };
-        foreach (var edge in config.Links) initial.AddLink(edge);
+        foreach (var edge in config.Links) initial.AddLink(edge, seed: true);
         foreach (var item in config.Milestones)
             initial.Milestones.Add(item.Clean(initial) with { Id = $"seed-{initial.Milestones.Count}" });
         return initial;
